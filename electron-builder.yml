@@ -1,0 +1,15 @@
+appId: local.raft.desktop
+productName: RaftLocal
+directories:
+  buildResources: build
+  output: release
+files:
+  - out/**/*
+  - package.json
+extraResources:
+  - from: out/cli
+    to: cli
+mac:
+  category: public.app-category.developer-tools
+  target:
+    - dir

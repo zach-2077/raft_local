@@ -1,0 +1,59 @@
+{
+  "name": "raft-local",
+  "productName": "RaftLocal",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local-only single-user multi-agent workspace built on @botiverse/oar and @botiverse/raft-ui",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./out/main/index.js",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "packageManager": "pnpm@10.33.0",
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "electron",
+      "esbuild"
+    ]
+  },
+  "scripts": {
+    "postinstall": "node scripts/ensure-electron.mjs",
+    "build:cli": "node scripts/build-cli.mjs",
+    "dev": "pnpm run build:cli && electron-vite dev --watch",
+    "build": "pnpm run build:cli && electron-vite build",
+    "preview": "pnpm run build:cli && electron-vite preview",
+    "typecheck:node": "tsc --noEmit -p tsconfig.node.json",
+    "typecheck:web": "tsc --noEmit -p tsconfig.web.json",
+    "typecheck": "pnpm run typecheck:node && pnpm run typecheck:web",
+    "test": "pnpm run build:cli && vitest run",
+    "check": "pnpm run typecheck && pnpm run test",
+    "package:mac": "pnpm run build && electron-builder --mac --dir"
+  },
+  "dependencies": {
+    "@botiverse/oar": "0.147.0",
+    "@botiverse/porthole": "0.24.1",
+    "@botiverse/raft-ui": "0.116.6",
+    "@botiverse/ricons": "0.3.1",
+    "@cursor/sdk": "1.5.3",
+    "lucide-react": "^1.46.0",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0",
+    "zustand": "^5.0.15"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.3",
+    "@types/node": "^25.5.0",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^5.2.0",
+    "electron": "44.3.0",
+    "electron-builder": "^26.15.3",
+    "electron-vite": "^5.0.0",
+    "esbuild": "^0.25.12",
+    "tailwindcss": "^4.3.3",
+    "typescript": "^6.0.3",
+    "vite": "^7.3.6",
+    "vitest": "^4.1.11"
+  }
+}
