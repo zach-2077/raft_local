@@ -67,6 +67,7 @@ import {
   Bot,
   ChevronRight,
   Code2,
+  Dices,
   ExternalLink,
   Eye,
   FileText,
@@ -92,6 +93,7 @@ import type {
   ChatMessage,
   TaskStatus,
 } from "@shared/models";
+import { createPixelAvatarCandidates } from "@shared/pixel-avatar";
 import { ActorAvatar } from "./ActorAvatar";
 import { ChatComposer } from "./ChatComposer";
 import { MarkdownView } from "./MarkdownView";
@@ -1100,9 +1102,16 @@ function AgentProfileColumn({ agentId }: { agentId: string }) {
             <Square className="size-4" />
           </PanelAction>
           <PanelAction
-            aria-label={t("重置会话", "Reset session")}
-            title={t("重置原生会话上下文", "Reset native session context")}
-            onClick={() => void window.raftLocal.resetAgentSession(agent.id)}
+            aria-label={t("重置全部频道会话", "Reset all channel sessions")}
+            title={t(
+              "重置该 Agent 在所有频道的原生会话上下文",
+              "Reset native session context across all channels",
+            )}
+            onClick={() =>
+              void window.raftLocal
+                .resetAgentSession(agent.id)
+                .then(() => window.raftLocal.inspectAgent(agent.id).then(setInspect))
+            }
           >
             <RotateCcw className="size-4" />
           </PanelAction>
@@ -1183,6 +1192,23 @@ function AgentProfileColumn({ agentId }: { agentId: string }) {
                     <TextHeading level={3} className="truncate">
                       {agent.name}
                     </TextHeading>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      title={t("随机更换像素头像", "Reroll pixel avatar")}
+                      aria-label={t("随机更换像素头像", "Reroll pixel avatar")}
+                      onClick={() => {
+                        const [nextSeed] = createPixelAvatarCandidates(agent.handle, 1);
+                        if (nextSeed) {
+                          void window.raftLocal.updateAgent({
+                            id: agent.id,
+                            avatarSeed: nextSeed,
+                          });
+                        }
+                      }}
+                    >
+                      <Dices className="size-3.5" />
+                    </Button>
                     <Button
                       variant="ghost"
                       size="icon-sm"
@@ -1430,6 +1456,50 @@ function AgentProfileColumn({ agentId }: { agentId: string }) {
                     <DescriptionDetails>
                       {effortLabel}
                       {agent.serviceTier ? ` · ${agent.serviceTier}` : ""}
+                    </DescriptionDetails>
+                  </DescriptionItem>
+                  <DescriptionItem>
+                    <DescriptionTerm>{t("会话隔离", "Sessions")}</DescriptionTerm>
+                    <DescriptionDetails className="space-y-1.5">
+                      <div>
+                        <Badge variant="default" appearance="soft">
+                          {t("按频道独立隔离", "Isolated per channel")}
+                        </Badge>
+                      </div>
+                      {(inspect?.channelSessions?.length ?? 0) > 0 ? (
+                        <div className="flex flex-wrap gap-1.5">
+                          {inspect!.channelSessions.map((cs) => (
+                            <Badge
+                              key={cs.channelId}
+                              variant="default"
+                              appearance="outline"
+                              className="inline-flex items-center gap-1"
+                            >
+                              <span>
+                                {cs.channelKind === "dm"
+                                  ? t("私聊", "DM")
+                                  : `#${cs.channelSlug}`}
+                              </span>
+                              <button
+                                type="button"
+                                className="cursor-pointer opacity-70 hover:opacity-100"
+                                title={t("重置此频道会话", "Reset this channel session")}
+                                onClick={() => {
+                                  void window.raftLocal
+                                    .resetAgentSession(agent.id, cs.channelId)
+                                    .then(() =>
+                                      window.raftLocal
+                                        .inspectAgent(agent.id)
+                                        .then(setInspect),
+                                    );
+                                }}
+                              >
+                                <RotateCcw className="size-2.5" />
+                              </button>
+                            </Badge>
+                          ))}
+                        </div>
+                      ) : null}
                     </DescriptionDetails>
                   </DescriptionItem>
                   <DescriptionItem>

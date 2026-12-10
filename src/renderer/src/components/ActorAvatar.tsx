@@ -1,5 +1,12 @@
-import { Avatar, AvatarBadge, AvatarFallback, type AvatarSize } from "@botiverse/raft-ui";
+import {
+  Avatar,
+  AvatarBadge,
+  AvatarFallback,
+  AvatarImage,
+  type AvatarSize,
+} from "@botiverse/raft-ui";
 import type { AgentProfile } from "@shared/models";
+import { getPixelAvatarDataUri } from "@shared/pixel-avatar";
 
 function presenceForStatus(
   status: AgentProfile["status"],
@@ -23,13 +30,15 @@ export function ActorAvatar({
   agents,
   size = "md",
   showPresence = false,
+  seedOverride,
 }: {
   actorId: string;
   agents: AgentProfile[];
   size?: AvatarSize;
   showPresence?: boolean;
+  seedOverride?: string;
 }) {
-  if (actorId === "me") {
+  if (actorId === "me" && !seedOverride) {
     return (
       <Avatar type="human" size={size}>
         <AvatarFallback>ME</AvatarFallback>
@@ -39,6 +48,8 @@ export function ActorAvatar({
   }
 
   const agent = agents.find((a) => a.id === actorId || a.handle === actorId);
+  const seed = seedOverride ?? agent?.avatarSeed ?? agent?.handle ?? actorId;
+  const pixelSrc = getPixelAvatarDataUri(seed);
   const initials = (agent?.name ?? actorId)
     .replace(/^@/, "")
     .slice(0, 2)
@@ -46,6 +57,11 @@ export function ActorAvatar({
 
   return (
     <Avatar type="agent" size={size}>
+      <AvatarImage
+        src={pixelSrc}
+        alt={agent?.name ?? actorId}
+        className="[image-rendering:pixelated]"
+      />
       <AvatarFallback>{initials}</AvatarFallback>
       {showPresence && agent ? (
         <AvatarBadge presence={presenceForStatus(agent.status)} />

@@ -29,16 +29,70 @@ import {
   TextMono,
   TextSans,
 } from "@botiverse/raft-ui";
-import { FolderOpen, Plus, Search, Trash2, UserPlus } from "lucide-react";
+import { Dices, FolderOpen, Plus, Search, Trash2, UserPlus } from "lucide-react";
 import {
   DEFAULT_AGENT_CWD_TEMPLATE,
   type ArtifactKind,
   type SearchHit,
 } from "@shared/models";
+import { createPixelAvatarCandidates } from "@shared/pixel-avatar";
 import { RuntimeConfigFields, type RuntimeConfigValue } from "./RuntimeConfigFields";
 import { ActorAvatar } from "./ActorAvatar";
 import { useI18n } from "../i18n";
 import { useWorkspaceStore } from "../store/workspace";
+
+function PixelAvatarPickerField({
+  seed,
+  candidates,
+  onSelectSeed,
+  onReroll,
+}: {
+  seed: string;
+  candidates: string[];
+  onSelectSeed: (nextSeed: string) => void;
+  onReroll: () => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <Field>
+      <div className="flex items-center justify-between">
+        <FieldLabel>{t("像素头像 (Pixel Avatar)", "Pixel Avatar")}</FieldLabel>
+        <Button type="button" variant="outline" size="xs" onClick={onReroll}>
+          <Dices className="mr-1 size-3.5" />
+          {t("随机换一批", "Reroll")}
+        </Button>
+      </div>
+      <div className="flex flex-wrap items-center gap-3 rounded-lg border border-line-seam bg-fill-subtle p-2.5">
+        <ActorAvatar actorId="preview" agents={[]} seedOverride={seed} size="lg" />
+        <div className="flex flex-wrap items-center gap-2">
+          {candidates.map((cand) => {
+            const active = cand === seed;
+            return (
+              <button
+                key={cand}
+                type="button"
+                title={t("点击选用该像素头像", "Select this pixel avatar")}
+                onClick={() => onSelectSeed(cand)}
+                className={`cursor-pointer rounded-md p-0.5 transition-transform ${
+                  active
+                    ? "scale-105 ring-2 ring-line-strong"
+                    : "opacity-80 hover:opacity-100"
+                }`}
+              >
+                <ActorAvatar
+                  actorId="preview"
+                  agents={[]}
+                  seedOverride={cand}
+                  size="md"
+                />
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </Field>
+  );
+}
 
 export function CreateAgentDialog() {
   const open = useWorkspaceStore((s) => s.createAgentOpen);
@@ -49,6 +103,13 @@ export function CreateAgentDialog() {
   const firstAvailable = runtimes.find((r) => r.available)?.id ?? "claude";
   const [handle, setHandle] = useState("");
   const [name, setName] = useState("");
+  const [avatarCandidates, setAvatarCandidates] = useState<string[]>(() =>
+    createPixelAvatarCandidates("agent", 6),
+  );
+  const [avatarSeed, setAvatarSeed] = useState<string>(
+    () => avatarCandidates[0] ?? "agent",
+  );
+  const [avatarLocked, setAvatarLocked] = useState(false);
   const [runtimeCfg, setRuntimeCfg] = useState<RuntimeConfigValue>({
     runtimeId: firstAvailable,
     modelId: null,
@@ -64,16 +125,22 @@ export function CreateAgentDialog() {
   useEffect(() => {
     if (open) {
       const preferred = runtimes.find((r) => r.available)?.id ?? "claude";
+      const freshCands = createPixelAvatarCandidates("agent", 6);
       setRuntimeCfg({
         runtimeId: preferred,
         modelId: null,
         effort: null,
         serviceTier: null,
       });
+      setAvatarCandidates(freshCands);
+      setAvatarSeed(freshCands[0] ?? "agent");
+      setAvatarLocked(false);
       setCwd(DEFAULT_AGENT_CWD_TEMPLATE);
       setError(null);
     }
   }, [open, runtimes]);
+
+  const effectiveCreateSeed = avatarLocked ? avatarSeed : (handle.trim() || avatarSeed);
 
   const handleSubmit = async () => {
     setError(null);
@@ -82,6 +149,7 @@ export function CreateAgentDialog() {
       await window.raftLocal.createAgent({
         handle,
         name: name.trim() || handle,
+        avatarSeed: effectiveCreateSeed,
         runtimeId: runtimeCfg.runtimeId,
         modelId: runtimeCfg.modelId,
         effort: runtimeCfg.effort,
@@ -92,6 +160,7 @@ export function CreateAgentDialog() {
       });
       setHandle("");
       setName("");
+      setAvatarLocked(false);
       setCwd(DEFAULT_AGENT_CWD_TEMPLATE);
       setDescription("");
       setSystemPrompt("");
@@ -120,6 +189,21 @@ export function CreateAgentDialog() {
           }}
         >
           <DialogBody className="space-y-3.5">
+            <PixelAvatarPickerField
+              seed={effectiveCreateSeed}
+              candidates={avatarCandidates}
+              onSelectSeed={(s) => {
+                setAvatarSeed(s);
+                setAvatarLocked(true);
+              }}
+              onReroll={() => {
+                const next = createPixelAvatarCandidates(handle || "agent", 6);
+                setAvatarCandidates(next);
+                setAvatarSeed(next[0]!);
+                setAvatarLocked(true);
+              }}
+            />
+
             <div className="grid grid-cols-2 gap-3">
               <Field>
                 <FieldLabel>
@@ -254,6 +338,8 @@ export function EditAgentDialog() {
 
   const [handle, setHandle] = useState("");
   const [name, setName] = useState("");
+  const [avatarSeed, setAvatarSeed] = useState("");
+  const [avatarCandidates, setAvatarCandidates] = useState<string[]>([]);
   const [runtimeCfg, setRuntimeCfg] = useState<RuntimeConfigValue>({
     runtimeId: "claude",
     modelId: null,
@@ -270,6 +356,11 @@ export function EditAgentDialog() {
     if (agent) {
       setHandle(agent.handle);
       setName(agent.name);
+      setAvatarSeed(agent.avatarSeed);
+      setAvatarCandidates([
+        agent.avatarSeed,
+        ...createPixelAvatarCandidates(agent.handle, 5),
+      ]);
       setRuntimeCfg({
         runtimeId: agent.runtimeId,
         modelId: agent.modelId,
@@ -292,6 +383,7 @@ export function EditAgentDialog() {
         id: agent.id,
         handle,
         name: name.trim() || handle,
+        avatarSeed,
         runtimeId: runtimeCfg.runtimeId,
         modelId: runtimeCfg.modelId,
         effort: runtimeCfg.effort,
@@ -336,6 +428,17 @@ export function EditAgentDialog() {
           }}
         >
           <DialogBody className="space-y-3.5">
+            <PixelAvatarPickerField
+              seed={avatarSeed || handle}
+              candidates={avatarCandidates}
+              onSelectSeed={setAvatarSeed}
+              onReroll={() => {
+                const next = createPixelAvatarCandidates(handle || "agent", 6);
+                setAvatarCandidates(next);
+                setAvatarSeed(next[0]!);
+              }}
+            />
+
             <div className="grid grid-cols-2 gap-3">
               <Field>
                 <FieldLabel>

@@ -64,6 +64,7 @@ import {
   Bot,
   CheckCheck,
   Cpu,
+  Dices,
   FileCode2,
   ListTodo,
   MessageSquare,
@@ -73,6 +74,7 @@ import {
   Trash2,
 } from "lucide-react";
 import type { ActivityFeedEntry, TaskStatus, UiLanguage } from "@shared/models";
+import { createPixelAvatarCandidates } from "@shared/pixel-avatar";
 import { ActorAvatar } from "./ActorAvatar";
 import { useI18n } from "../i18n";
 import { useWorkspaceStore } from "../store/workspace";
@@ -529,6 +531,29 @@ export function AgentsDestination() {
           </PanelHeading>
         </PanelHeaderContent>
         <PanelActions className="app-no-drag">
+          {agents.length > 0 ? (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                void Promise.all(
+                  agents.map((ag, idx) => {
+                    const [seed] = createPixelAvatarCandidates(
+                      `${ag.handle}-${String(idx)}`,
+                      1,
+                    );
+                    return window.raftLocal.updateAgent({
+                      id: ag.id,
+                      avatarSeed: seed ?? `${ag.handle}-${String(Date.now())}`,
+                    });
+                  }),
+                );
+              }}
+            >
+              <Dices className="mr-1 size-3.5" />
+              {t("重随全部头像", "Reroll all avatars")}
+            </Button>
+          ) : null}
           <Button
             variant="outline"
             size="sm"
@@ -591,7 +616,29 @@ export function AgentsDestination() {
                             showPresence
                           />
                           <div>
-                            <TextHeading level={4}>{ag.name}</TextHeading>
+                            <div className="flex items-center gap-1">
+                              <TextHeading level={4}>{ag.name}</TextHeading>
+                              <Button
+                                variant="ghost"
+                                size="icon-sm"
+                                title={t("随机换一个像素头像", "Reroll pixel avatar")}
+                                aria-label={t("随机换一个像素头像", "Reroll pixel avatar")}
+                                onClick={() => {
+                                  const [nextSeed] = createPixelAvatarCandidates(
+                                    ag.handle,
+                                    1,
+                                  );
+                                  if (nextSeed) {
+                                    void window.raftLocal.updateAgent({
+                                      id: ag.id,
+                                      avatarSeed: nextSeed,
+                                    });
+                                  }
+                                }}
+                              >
+                                <Dices className="size-3.5" />
+                              </Button>
+                            </div>
                             <TextMono size="meta" variant="note">
                               @{ag.handle} · {ag.runtimeId}
                               {ag.modelId ? ` · ${ag.modelId}` : ""}
