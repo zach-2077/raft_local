@@ -10,6 +10,14 @@ export interface LoopbackBridgeCallbacks {
   onMessageAdded(message: ChatMessage): void;
   onTaskUpdated(task: TaskItem): void;
   onArtifactUpdated(artifact: ArtifactItem): void;
+  onSnapshotChanged?(): void;
+  onAgentNotification?(payload: {
+    title: string;
+    body: string;
+    channelId: string;
+    threadRootId?: string | null;
+    artifactId?: string | null;
+  }): void;
 }
 
 export class LoopbackBridge {
@@ -197,6 +205,16 @@ export class LoopbackBridge {
         });
         this.#wakeRouter.markTurnRepliedViaCli(turnIdHeader);
         this.#callbacks.onMessageAdded(msg);
+        if (actorId !== "me") {
+          const ag = this.#store.getAgent(actorId);
+          const label = ag ? `@${ag.handle}` : actorId;
+          this.#callbacks.onAgentNotification?.({
+            title: `${label} 在 ${channel.kind === "dm" ? "私信" : `#${channel.slug}`} 发送了消息`,
+            body: msg.bodyMd.slice(0, 140),
+            channelId: channel.id,
+            threadRootId,
+          });
+        }
         this.#wakeRouter.handleMessagePosted(msg);
         this.#send(res, 200, { ok: true, message: msg });
         return;
@@ -280,6 +298,20 @@ export class LoopbackBridge {
         return;
       }
 
+      if (req.method === "POST" && pathname === "/api/task/delete") {
+        const body = await this.#readJson(req);
+        const ref = String(body["ref"] ?? "");
+        const existing = this.#store.getTask(ref);
+        if (!existing) {
+          this.#send(res, 404, { ok: false, error: `Task not found: ${ref}` });
+          return;
+        }
+        this.#store.deleteTask(existing.id);
+        this.#callbacks.onSnapshotChanged?.();
+        this.#send(res, 200, { ok: true, deletedRef: existing.ref });
+        return;
+      }
+
       if (req.method === "POST" && pathname === "/api/task/reply") {
         const body = await this.#readJson(req);
         const ref = String(body["ref"] ?? "");
@@ -297,6 +329,15 @@ export class LoopbackBridge {
         });
         this.#wakeRouter.markTurnRepliedViaCli(turnIdHeader);
         this.#callbacks.onMessageAdded(msg);
+        if (actorId !== "me") {
+          const ag = this.#store.getAgent(actorId);
+          const label = ag ? `@${ag.handle}` : actorId;
+          this.#callbacks.onAgentNotification?.({
+            title: `${label} 在任务 ${task.ref} 中回复`,
+            body: msg.bodyMd.slice(0, 140),
+            channelId: task.channelId,
+          });
+        }
         this.#wakeRouter.handleMessagePosted(msg);
         this.#send(res, 200, { ok: true, message: msg });
         return;
@@ -342,6 +383,16 @@ export class LoopbackBridge {
         this.#wakeRouter.markTurnRepliedViaCli(turnIdHeader);
         this.#callbacks.onArtifactUpdated(detail);
         this.#callbacks.onMessageAdded(msg);
+        if (actorId !== "me") {
+          const ag = this.#store.getAgent(actorId);
+          const label = ag ? `@${ag.handle}` : actorId;
+          this.#callbacks.onAgentNotification?.({
+            title: `${label} 发布了产物 ${detail.title} (v${String(detail.currentVersion)})`,
+            body: note ?? `频道 #${channel.slug}`,
+            channelId: channel.id,
+            artifactId: detail.id,
+          });
+        }
         this.#send(res, 200, { ok: true, artifact: detail, message: msg });
         return;
       }

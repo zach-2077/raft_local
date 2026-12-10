@@ -1,16 +1,28 @@
-import { BrowserWindow, dialog, ipcMain } from "electron";
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
+import { join } from "node:path";
+import { usageOf, type RawEvent } from "@botiverse/oar";
+import { app, BrowserWindow, dialog, ipcMain, Notification, shell } from "electron";
 import type {
   CommentArtifactInput,
   CreateAgentInput,
   CreateChannelInput,
   CreateTaskInput,
   PublishArtifactInput,
+  SaveAttachmentInput,
   SendMessageInput,
   UpdateAgentInput,
+  UpdateChannelInput,
+  UpdateMessageInput,
   UpdateTaskInput,
   WorkspacePushEvent,
 } from "@shared/ipc";
-import type { RuntimeAvailability, WorkspaceSnapshot } from "@shared/models";
+import type {
+  AgentInspectInfo,
+  RuntimeAvailability,
+  WorkspacePreferences,
+  WorkspaceSnapshot,
+} from "@shared/models";
 import type { AgentTurnRunner } from "../agents/host";
 import type { ProcManager } from "../agents/proc-manager";
 import type { WakeRouter } from "../agents/wake-router";
@@ -18,6 +30,33 @@ import type { WorkspaceStore } from "../db/store";
 import type { JsonlSessionStore } from "../sessions/jsonl-store";
 
 export const PUSH_CHANNEL = "raftlocal:push";
+
+const DEFAULT_PREFERENCES: WorkspacePreferences = {
+  desktopNotifications: true,
+};
+
+export function loadPreferences(preferencesPath: string): WorkspacePreferences {
+  if (!existsSync(preferencesPath)) return { ...DEFAULT_PREFERENCES };
+  try {
+    const parsed = JSON.parse(readFileSync(preferencesPath, "utf8")) as Partial<WorkspacePreferences>;
+    return {
+      desktopNotifications:
+        typeof parsed.desktopNotifications === "boolean"
+          ? parsed.desktopNotifications
+          : DEFAULT_PREFERENCES.desktopNotifications,
+    };
+  } catch {
+    return { ...DEFAULT_PREFERENCES };
+  }
+}
+
+export function savePreferences(
+  preferencesPath: string,
+  prefs: WorkspacePreferences,
+): WorkspacePreferences {
+  writeFileSync(preferencesPath, JSON.stringify(prefs, null, 2), "utf8");
+  return prefs;
+}
 
 export function broadcastPushEvent(event: WorkspacePushEvent): void {
   for (const win of BrowserWindow.getAllWindows()) {
@@ -27,35 +66,100 @@ export function broadcastPushEvent(event: WorkspacePushEvent): void {
   }
 }
 
+export function updateDockUnreadBadge(channels: Array<{ unreadCount: number }>): void {
+  if (process.platform !== "darwin" || !app.dock) return;
+  const total = channels.reduce((sum, ch) => sum + (ch.unreadCount || 0), 0);
+  try {
+    app.dock.setBadge(total > 0 ? String(total) : "");
+  } catch {
+    // Ignore dock badge error in headless/smoke environments
+  }
+}
+
 export function registerIpcHandlers(deps: {
   dataDir: string;
+  preferencesPath: string;
   store: WorkspaceStore;
   jsonl: JsonlSessionStore;
   host: AgentTurnRunner;
   wakeRouter: WakeRouter;
   procManager: ProcManager;
-}): { broadcastSnapshot: () => Promise<void> } {
+}): {
+  broadcastSnapshot: () => Promise<void>;
+  notifyBackgroundEvent: (payload: {
+    title: string;
+    body: string;
+    channelId: string;
+    threadRootId?: string | null;
+    artifactId?: string | null;
+  }) => void;
+} {
   let cachedRuntimes: RuntimeAvailability[] | null = null;
+  let preferences = loadPreferences(deps.preferencesPath);
 
   const buildSnapshot = async (): Promise<WorkspaceSnapshot> => {
     if (!cachedRuntimes) {
       cachedRuntimes = await deps.host.listRuntimes();
     }
+    const channels = deps.store.listChannels();
+    updateDockUnreadBadge(channels);
     return {
       dataDir: deps.dataDir,
+      computerName: hostname(),
       agents: deps.store.listAgents(),
-      channels: deps.store.listChannels(),
+      channels,
       tasks: deps.store.listTasks(),
       artifacts: deps.store.listArtifacts(),
       runtimes: cachedRuntimes,
       workingByChannel: deps.wakeRouter.getWorkingByChannel(),
+      liveStreams: deps.wakeRouter.getLiveStreams(),
       procs: deps.procManager.list(),
+      preferences,
     };
   };
 
   const broadcastSnapshot = async (): Promise<void> => {
     const snapshot = await buildSnapshot();
     broadcastPushEvent({ type: "snapshot", snapshot });
+  };
+
+  const notifyBackgroundEvent = (payload: {
+    title: string;
+    body: string;
+    channelId: string;
+    threadRootId?: string | null;
+    artifactId?: string | null;
+  }) => {
+    if (process.env["RAFTLOCAL_SMOKE_EXIT"] === "1") return;
+    if (!preferences.desktopNotifications || !Notification.isSupported()) return;
+
+    const wins = BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed());
+    const anyFocused = wins.some((w) => w.isVisible() && !w.isMinimized() && w.isFocused());
+    if (anyFocused) return;
+
+    try {
+      const n = new Notification({
+        title: payload.title,
+        body: payload.body,
+      });
+      n.on("click", () => {
+        const win = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed());
+        if (win) {
+          if (win.isMinimized()) win.restore();
+          win.show();
+          win.focus();
+        }
+        broadcastPushEvent({
+          type: "navigate_channel",
+          channelId: payload.channelId,
+          threadRootId: payload.threadRootId ?? null,
+          artifactId: payload.artifactId ?? null,
+        });
+      });
+      n.show();
+    } catch {
+      // Ignore OS notification error in unsigned dev shell if denied
+    }
   };
 
   ipcMain.handle("raftlocal:getSnapshot", async () => buildSnapshot());
@@ -80,6 +184,28 @@ export function registerIpcHandlers(deps: {
       : await dialog.showOpenDialog({ properties: ["openDirectory", "createDirectory"] });
     if (res.canceled || res.filePaths.length === 0) return null;
     return res.filePaths[0] ?? null;
+  });
+
+  ipcMain.handle("raftlocal:saveAttachment", (_ev, input: SaveAttachmentInput) => {
+    return deps.store.saveAttachment(input);
+  });
+
+  ipcMain.handle("raftlocal:pickAttachments", async (ev) => {
+    const win = BrowserWindow.fromWebContents(ev.sender);
+    const opts: Electron.OpenDialogOptions = {
+      properties: ["openFile", "multiSelections"],
+    };
+    const res = win
+      ? await dialog.showOpenDialog(win, opts)
+      : await dialog.showOpenDialog(opts);
+    if (res.canceled || res.filePaths.length === 0) return [];
+    return res.filePaths.map((fp) => deps.store.saveAttachmentFromPath(fp));
+  });
+
+  ipcMain.handle("raftlocal:openAttachmentPath", async (_ev, attachmentId: string) => {
+    const att = deps.store.getAttachment(attachmentId);
+    if (!att) return;
+    await shell.openPath(att.filePath);
   });
 
   ipcMain.handle("raftlocal:createAgent", async (_ev, input: CreateAgentInput) => {
@@ -139,10 +265,103 @@ export function registerIpcHandlers(deps: {
     return deps.jsonl.readSteps(agentId, 200);
   });
 
+  ipcMain.handle("raftlocal:inspectAgent", (_ev, agentId: string): AgentInspectInfo => {
+    const agent = deps.store.getAgent(agentId);
+    const rawRecords = deps.jsonl.readRawRecords(agentId, 800) as RawEvent[];
+    let inputTokens = 0;
+    let outputTokens = 0;
+    let reasoningTokens = 0;
+    let cacheReadTokens = 0;
+    let cacheWriteTokens = 0;
+    let reportedModel: string | null = null;
+
+    if (rawRecords.length > 0) {
+      try {
+        const folded = usageOf(rawRecords).value;
+        const tot = folded.withChildren ?? folded.total;
+        if (tot) {
+          inputTokens = tot.input ?? 0;
+          outputTokens = tot.output ?? 0;
+          reasoningTokens = tot.reasoning ?? 0;
+          cacheReadTokens = tot.cacheRead ?? 0;
+          cacheWriteTokens = tot.cacheWrite ?? 0;
+        }
+      } catch {
+        // Ignore usage fold error on mixed session streams
+      }
+      for (let i = rawRecords.length - 1; i >= 0; i--) {
+        const rec = rawRecords[i];
+        if (rec && rec.kind === "frame") {
+          const modelEv = rec.body.events.find((e) => e.kind === "model");
+          if (modelEv && "model" in modelEv && modelEv.model) {
+            reportedModel = String(modelEv.model);
+            break;
+          }
+        }
+      }
+    }
+
+    const workspaceEntries: AgentInspectInfo["workspaceEntries"] = [];
+    if (agent && existsSync(agent.cwd)) {
+      try {
+        const entries = readdirSync(agent.cwd, { withFileTypes: true }).slice(0, 60);
+        for (const ent of entries) {
+          if (ent.name === ".DS_Store") continue;
+          try {
+            const st = statSync(join(agent.cwd, ent.name));
+            workspaceEntries.push({
+              name: ent.name,
+              isDirectory: ent.isDirectory(),
+              sizeBytes: ent.isDirectory() ? 0 : st.size,
+              updatedAt: st.mtimeMs,
+            });
+          } catch {
+            // Skip unreadable entry
+          }
+        }
+        workspaceEntries.sort((a, b) => {
+          if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1;
+          return a.name.localeCompare(b.name);
+        });
+      } catch {
+        // Skip unreadable directory
+      }
+    }
+
+    return {
+      usage: {
+        inputTokens,
+        outputTokens,
+        reasoningTokens,
+        cacheReadTokens,
+        cacheWriteTokens,
+        reportedModel,
+      },
+      workspaceEntries,
+    };
+  });
+
+  ipcMain.handle("raftlocal:openPathInFinder", async (_ev, targetPath: string) => {
+    if (targetPath && existsSync(targetPath)) {
+      await shell.openPath(targetPath);
+    }
+  });
+
   ipcMain.handle("raftlocal:createChannel", async (_ev, input: CreateChannelInput) => {
     const channel = deps.store.createChannel(input);
     await broadcastSnapshot();
     return channel;
+  });
+
+  ipcMain.handle("raftlocal:updateChannel", async (_ev, input: UpdateChannelInput) => {
+    const channel = deps.store.updateChannel(input);
+    await broadcastSnapshot();
+    return channel;
+  });
+
+  ipcMain.handle("raftlocal:deleteChannel", async (_ev, channelId: string) => {
+    deps.store.deleteChannel(channelId);
+    await broadcastSnapshot();
   });
 
   ipcMain.handle("raftlocal:openDm", async (_ev, agentId: string) => {
@@ -177,15 +396,20 @@ export function registerIpcHandlers(deps: {
       channelId: input.channelId,
       authorId: "me",
       bodyMd: input.bodyMd,
+      attachments: input.attachments ?? [],
       threadRootId: input.threadRootId ?? null,
       taskId: input.taskId ?? null,
     });
 
     if (input.createTask) {
       const firstMention = msg.mentions.find((m) => m !== "me");
+      const fallbackTitle =
+        input.bodyMd.split("\n")[0]?.slice(0, 120) ||
+        input.attachments?.[0]?.fileName ||
+        "New Task";
       const task = deps.store.createTask({
         channelId: input.channelId,
-        title: input.bodyMd.split("\n")[0]?.slice(0, 120) || "New Task",
+        title: fallbackTitle,
         description: input.bodyMd,
         sourceMessageId: msg.id,
         assigneeId: firstMention ?? null,
@@ -200,6 +424,27 @@ export function registerIpcHandlers(deps: {
     deps.wakeRouter.handleMessagePosted(freshMsg);
     await broadcastSnapshot();
     return freshMsg;
+  });
+
+  ipcMain.handle("raftlocal:updateMessage", async (_ev, input: UpdateMessageInput) => {
+    const updated = deps.store.updateMessage(input);
+    broadcastPushEvent({ type: "message_updated", message: updated });
+    await broadcastSnapshot();
+    return updated;
+  });
+
+  ipcMain.handle("raftlocal:deleteMessage", async (_ev, messageId: string) => {
+    const deleted = deps.store.deleteMessage(messageId);
+    if (deleted) {
+      broadcastPushEvent({
+        type: "message_deleted",
+        messageId,
+        channelId: deleted.channelId,
+        threadRootId: deleted.threadRootId,
+        taskId: deleted.taskId,
+      });
+      await broadcastSnapshot();
+    }
   });
 
   ipcMain.handle(
@@ -231,6 +476,11 @@ export function registerIpcHandlers(deps: {
     }
     await broadcastSnapshot();
     return task;
+  });
+
+  ipcMain.handle("raftlocal:deleteTask", async (_ev, taskId: string) => {
+    deps.store.deleteTask(taskId);
+    await broadcastSnapshot();
   });
 
   ipcMain.handle("raftlocal:listArtifacts", (_ev, channelId?: string | null) => {
@@ -278,6 +528,11 @@ export function registerIpcHandlers(deps: {
     return detail;
   });
 
+  ipcMain.handle("raftlocal:deleteArtifact", async (_ev, artifactId: string) => {
+    deps.store.deleteArtifact(artifactId);
+    await broadcastSnapshot();
+  });
+
   ipcMain.handle("raftlocal:getActivityFeed", () => {
     return deps.store.getActivityFeed();
   });
@@ -299,5 +554,17 @@ export function registerIpcHandlers(deps: {
     await broadcastSnapshot();
   });
 
-  return { broadcastSnapshot };
+  ipcMain.handle(
+    "raftlocal:setPreferences",
+    async (_ev, patch: Partial<WorkspacePreferences>) => {
+      preferences = savePreferences(deps.preferencesPath, {
+        ...preferences,
+        ...patch,
+      });
+      await broadcastSnapshot();
+      return preferences;
+    },
+  );
+
+  return { broadcastSnapshot, notifyBackgroundEvent };
 }

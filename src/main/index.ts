@@ -1,6 +1,6 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { app, BrowserWindow } from "electron";
+import { app, BrowserWindow, protocol } from "electron";
 import { OarAgentHost } from "./agents/host";
 import { ProcManager } from "./agents/proc-manager";
 import { WakeRouter } from "./agents/wake-router";
@@ -11,6 +11,18 @@ import { broadcastPushEvent, registerIpcHandlers } from "./ipc/register";
 import { JsonlSessionStore } from "./sessions/jsonl-store";
 import { inheritShellEnvironment } from "./shell-env";
 import { createMainWindow } from "./window";
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: "raftlocal-media",
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+    },
+  },
+]);
 
 function resolveCliPaths(): { cliBinDir: string; cliBinPath: string } {
   const candidates = [
@@ -28,14 +40,17 @@ function resolveCliPaths(): { cliBinDir: string; cliBinPath: string } {
 }
 
 async function bootstrap(): Promise<void> {
+  app.setName("RaftLocal");
   const customUserData = process.env["RAFTLOCAL_USER_DATA"];
   if (customUserData && customUserData.trim() !== "") {
     app.setPath("userData", resolve(customUserData));
   }
-  const gotLock = app.requestSingleInstanceLock();
-  if (!gotLock) {
-    app.quit();
-    return;
+  if (process.env["RAFTLOCAL_SMOKE_EXIT"] !== "1") {
+    const gotLock = app.requestSingleInstanceLock();
+    if (!gotLock) {
+      app.quit();
+      return;
+    }
   }
 
   await inheritShellEnvironment();
@@ -44,6 +59,7 @@ async function bootstrap(): Promise<void> {
     paths.dbPath,
     paths.artifactsDir,
     paths.agentWorkspacesDir,
+    paths.attachmentsDir,
   );
   const jsonl = new JsonlSessionStore(paths.sessionsDir);
 
@@ -66,6 +82,15 @@ async function bootstrap(): Promise<void> {
   });
 
   let broadcastSnapshotFn: (() => Promise<void>) | null = null;
+  let notifyFn:
+    | ((payload: {
+        title: string;
+        body: string;
+        channelId: string;
+        threadRootId?: string | null;
+        artifactId?: string | null;
+      }) => void)
+    | null = null;
 
   const wakeRouter = new WakeRouter({
     store,
@@ -81,6 +106,12 @@ async function bootstrap(): Promise<void> {
       },
       onWorkingChanged: (workingByChannel) => {
         broadcastPushEvent({ type: "working_changed", workingByChannel });
+      },
+      onLiveStreamsChanged: (liveStreams) => {
+        broadcastPushEvent({ type: "live_streams_updated", liveStreams });
+      },
+      onAgentNotification: (payload) => {
+        notifyFn?.(payload);
       },
     },
   });
@@ -102,6 +133,12 @@ async function bootstrap(): Promise<void> {
         broadcastPushEvent({ type: "artifact_updated", artifact });
         void broadcastSnapshotFn?.();
       },
+      onSnapshotChanged: () => {
+        void broadcastSnapshotFn?.();
+      },
+      onAgentNotification: (payload) => {
+        notifyFn?.(payload);
+      },
     },
   });
 
@@ -114,8 +151,9 @@ async function bootstrap(): Promise<void> {
     cliBinPath,
   });
 
-  const { broadcastSnapshot } = registerIpcHandlers({
+  const { broadcastSnapshot, notifyBackgroundEvent } = registerIpcHandlers({
     dataDir: paths.rootDir,
+    preferencesPath: paths.preferencesPath,
     store,
     jsonl,
     host,
@@ -123,8 +161,35 @@ async function bootstrap(): Promise<void> {
     procManager,
   });
   broadcastSnapshotFn = broadcastSnapshot;
+  notifyFn = notifyBackgroundEvent;
 
   await app.whenReady();
+
+  protocol.handle("raftlocal-media", (request) => {
+    try {
+      const url = new URL(request.url);
+      if (url.hostname !== "attachment") {
+        return new Response("Not Found", { status: 404 });
+      }
+      const id = decodeURIComponent(url.pathname.replace(/^\/+/, ""));
+      const att = store.getAttachment(id);
+      if (!att || !existsSync(att.filePath)) {
+        return new Response("Not Found", { status: 404 });
+      }
+      const bytes = new Uint8Array(readFileSync(att.filePath));
+      return new Response(bytes, {
+        status: 200,
+        headers: {
+          "content-type": att.mimeType,
+          "access-control-allow-origin": "*",
+          "cache-control": "public, max-age=31536000, immutable",
+        },
+      });
+    } catch {
+      return new Response("Bad Request", { status: 400 });
+    }
+  });
+
   createMainWindow();
 
   app.on("second-instance", () => {

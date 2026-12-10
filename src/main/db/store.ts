@@ -1,13 +1,16 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { copyFileSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, extname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type {
   CreateAgentInput,
   CreateChannelInput,
   CreateTaskInput,
   PublishArtifactInput,
+  SaveAttachmentInput,
   UpdateAgentInput,
+  UpdateChannelInput,
+  UpdateMessageInput,
   UpdateTaskInput,
 } from "@shared/ipc";
 import type {
@@ -23,6 +26,7 @@ import type {
   ChannelInfo,
   ChatMessage,
   MessageActionCardData,
+  MessageAttachmentItem,
   SearchHit,
   TaskBadgeSummary,
   TaskItem,
@@ -68,15 +72,49 @@ export function sanitizeSlug(raw: string): string {
   return cleaned;
 }
 
+const MIME_BY_EXT: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".svg": "image/svg+xml",
+  ".pdf": "application/pdf",
+  ".txt": "text/plain",
+  ".md": "text/markdown",
+  ".json": "application/json",
+  ".html": "text/html",
+  ".csv": "text/csv",
+  ".ts": "text/plain",
+  ".tsx": "text/plain",
+  ".js": "text/plain",
+  ".py": "text/plain",
+  ".log": "text/plain",
+};
+
+export function guessMimeType(fileName: string, fallback = "application/octet-stream"): string {
+  const ext = extname(fileName).toLowerCase();
+  return MIME_BY_EXT[ext] ?? fallback;
+}
+
 export class WorkspaceStore {
   readonly #db: DatabaseSync;
   readonly #artifactsDir: string;
+  readonly #attachmentsDir: string;
   readonly #agentWorkspacesDir: string | undefined;
 
-  constructor(dbPath: string, artifactsDir: string, agentWorkspacesDir?: string) {
+  constructor(
+    dbPath: string,
+    artifactsDir: string,
+    agentWorkspacesDir?: string,
+    attachmentsDir?: string,
+  ) {
     mkdirSync(dirname(dbPath), { recursive: true });
     mkdirSync(artifactsDir, { recursive: true });
+    const resolvedAttachmentsDir = attachmentsDir ?? join(dirname(dbPath), "attachments");
+    mkdirSync(resolvedAttachmentsDir, { recursive: true });
     this.#artifactsDir = artifactsDir;
+    this.#attachmentsDir = resolvedAttachmentsDir;
     this.#agentWorkspacesDir = agentWorkspacesDir;
     this.#db = new DatabaseSync(dbPath);
     applyMigrations(this.#db);
@@ -441,6 +479,54 @@ export class WorkspaceStore {
     return this.getChannel(id)!;
   }
 
+  updateChannel(input: UpdateChannelInput): ChannelInfo {
+    const current = this.getChannel(input.channelId);
+    if (!current) throw new Error(`Unknown channel: ${input.channelId}`);
+    if (current.kind === "dm") {
+      throw new Error("Cannot rename a direct message channel directly");
+    }
+
+    const isGeneral = current.id === "ch_general" || current.slug === "general";
+    const nextSlug =
+      !isGeneral && input.slug !== undefined ? sanitizeSlug(input.slug) : current.slug;
+    if (nextSlug !== current.slug) {
+      const conflict = this.getChannelBySlug(nextSlug);
+      if (conflict && conflict.id !== current.id) {
+        throw new Error(`Channel #${nextSlug} already exists`);
+      }
+    }
+
+    const nextName =
+      input.name !== undefined ? input.name.trim() || nextSlug : nextSlug;
+    const nextDesc =
+      input.description !== undefined ? input.description.trim() : current.description;
+
+    this.#db
+      .prepare("UPDATE channels SET slug = ?, name = ?, description = ? WHERE id = ?")
+      .run(nextSlug, nextName, nextDesc, current.id);
+
+    return this.getChannel(current.id)!;
+  }
+
+  deleteChannel(channelId: string): void {
+    const current = this.getChannel(channelId);
+    if (!current) return;
+    if (current.kind === "dm") {
+      throw new Error("Direct message channels are removed by deleting the agent");
+    }
+    if (current.id === "ch_general" || current.slug === "general") {
+      throw new Error("Default channel #general cannot be deleted");
+    }
+
+    const arts = this.listArtifacts(current.id);
+    this.#tx(() => {
+      this.#db.prepare("DELETE FROM channels WHERE id = ?").run(current.id);
+    });
+    for (const art of arts) {
+      rmSync(join(this.#artifactsDir, art.id), { recursive: true, force: true });
+    }
+  }
+
   setChannelMembers(channelId: string, agentIds: string[]): ChannelInfo {
     const channel = this.getChannel(channelId);
     if (!channel) throw new Error(`Unknown channel: ${channelId}`);
@@ -642,12 +728,95 @@ export class WorkspaceStore {
     };
   }
 
+  // ---- Attachments ----
+
+  saveAttachment(input: SaveAttachmentInput): MessageAttachmentItem {
+    const id = `att_${randomUUID().replace(/-/g, "").slice(0, 14)}`;
+    const cleanName =
+      basename(input.fileName || "attachment")
+        .replace(/[^\w.\-\u4e00-\u9fff]+/g, "_")
+        .slice(0, 100) || "attachment";
+    const mimeType =
+      input.mimeType && input.mimeType.trim()
+        ? input.mimeType.trim()
+        : guessMimeType(cleanName);
+    const filePath = join(this.#attachmentsDir, `${id}-${cleanName}`);
+    const buf = Buffer.from(input.bytes);
+    writeFileSync(filePath, buf);
+
+    const now = Date.now();
+    this.#db
+      .prepare(
+        `INSERT INTO attachments (id, file_name, mime_type, size_bytes, file_path, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .run(id, cleanName, mimeType, buf.byteLength, filePath, now);
+
+    return {
+      id,
+      fileName: cleanName,
+      mimeType,
+      sizeBytes: buf.byteLength,
+      filePath,
+      mediaUrl: `raftlocal-media://attachment/${id}`,
+      isImage: mimeType.startsWith("image/"),
+    };
+  }
+
+  saveAttachmentFromPath(srcPath: string): MessageAttachmentItem {
+    const id = `att_${randomUUID().replace(/-/g, "").slice(0, 14)}`;
+    const rawBase = basename(srcPath);
+    const cleanName =
+      rawBase.replace(/[^\w.\-\u4e00-\u9fff]+/g, "_").slice(0, 100) || "attachment";
+    const mimeType = guessMimeType(cleanName);
+    const destPath = join(this.#attachmentsDir, `${id}-${cleanName}`);
+    copyFileSync(srcPath, destPath);
+    const sizeBytes = statSync(destPath).size;
+
+    const now = Date.now();
+    this.#db
+      .prepare(
+        `INSERT INTO attachments (id, file_name, mime_type, size_bytes, file_path, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .run(id, cleanName, mimeType, sizeBytes, destPath, now);
+
+    return {
+      id,
+      fileName: cleanName,
+      mimeType,
+      sizeBytes,
+      filePath: destPath,
+      mediaUrl: `raftlocal-media://attachment/${id}`,
+      isImage: mimeType.startsWith("image/"),
+    };
+  }
+
+  getAttachment(attachmentId: string): MessageAttachmentItem | null {
+    const row = this.#db
+      .prepare("SELECT * FROM attachments WHERE id = ? LIMIT 1")
+      .get(attachmentId) as Record<string, unknown> | undefined;
+    if (!row) return null;
+    const id = String(row["id"]);
+    const mimeType = String(row["mime_type"]);
+    return {
+      id,
+      fileName: String(row["file_name"]),
+      mimeType,
+      sizeBytes: Number(row["size_bytes"]),
+      filePath: String(row["file_path"]),
+      mediaUrl: `raftlocal-media://attachment/${id}`,
+      isImage: mimeType.startsWith("image/"),
+    };
+  }
+
   // ---- Messages ----
 
   appendMessage(params: {
     channelId: string;
     authorId: ActorId;
     bodyMd: string;
+    attachments?: MessageAttachmentItem[];
     threadRootId?: string | null;
     taskId?: string | null;
     extraMentions?: string[];
@@ -663,6 +832,7 @@ export class WorkspaceStore {
         ...(params.extraMentions ?? []).map((m) => m.replace(/^@/, "").toLowerCase()),
       ]),
     ];
+    const attachments = params.attachments ?? [];
 
     const id = `msg_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
     const now = Date.now();
@@ -695,8 +865,8 @@ export class WorkspaceStore {
         .prepare(
           `INSERT INTO messages (
             id, channel_id, thread_root_id, task_id, author_id,
-            body_md, mentions_json, action_card_json, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            body_md, mentions_json, attachments_json, action_card_json, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           id,
@@ -706,6 +876,7 @@ export class WorkspaceStore {
           params.authorId,
           params.bodyMd,
           JSON.stringify(allMentions),
+          JSON.stringify(attachments),
           params.actionCard ? JSON.stringify(params.actionCard) : null,
           now,
         );
@@ -716,6 +887,45 @@ export class WorkspaceStore {
     });
 
     return this.getMessageBySeq(seq)!;
+  }
+
+  updateMessage(input: UpdateMessageInput): ChatMessage {
+    const existing = this.getMessage(input.messageId);
+    if (!existing) throw new Error(`Unknown message: ${input.messageId}`);
+    const nextBody = input.bodyMd.trim();
+    if (!nextBody && existing.attachments.length === 0) {
+      throw new Error("Message body cannot be empty");
+    }
+    const mentions = extractMentions(nextBody);
+    const now = Date.now();
+    this.#db
+      .prepare(
+        "UPDATE messages SET body_md = ?, mentions_json = ?, edited_at = ? WHERE id = ?",
+      )
+      .run(nextBody, JSON.stringify(mentions), now, existing.id);
+    return this.getMessage(existing.id)!;
+  }
+
+  deleteMessage(messageId: string): {
+    channelId: string;
+    threadRootId: string | null;
+    taskId: string | null;
+  } | null {
+    const existing = this.getMessage(messageId);
+    if (!existing) return null;
+    this.#tx(() => {
+      this.#db
+        .prepare("UPDATE tasks SET source_message_id = NULL WHERE source_message_id = ?")
+        .run(existing.id);
+      this.#db
+        .prepare("DELETE FROM messages WHERE id = ? OR thread_root_id = ?")
+        .run(existing.id, existing.id);
+    });
+    return {
+      channelId: existing.channelId,
+      threadRootId: existing.threadRootId,
+      taskId: existing.taskId,
+    };
   }
 
   updateMessageActionCard(messageId: string, actionCard: MessageActionCardData): ChatMessage {
@@ -883,6 +1093,9 @@ export class WorkspaceStore {
       authorId: String(row["author_id"]),
       bodyMd: String(row["body_md"]),
       mentions: JSON.parse(String(row["mentions_json"] ?? "[]")) as string[],
+      attachments: JSON.parse(
+        String(row["attachments_json"] ?? "[]"),
+      ) as MessageAttachmentItem[],
       actionCard: row["action_card_json"]
         ? (JSON.parse(String(row["action_card_json"])) as MessageActionCardData)
         : null,
@@ -890,6 +1103,7 @@ export class WorkspaceStore {
       replyAuthorIds: replyAuthors,
       lastReplyAt,
       linkedTasks,
+      editedAt: row["edited_at"] != null ? Number(row["edited_at"]) : null,
       createdAt: Number(row["created_at"]),
     };
   }
@@ -967,6 +1181,15 @@ export class WorkspaceStore {
         current.id,
       );
     return this.getTask(current.id)!;
+  }
+
+  deleteTask(idOrRef: string): void {
+    const current = this.getTask(idOrRef);
+    if (!current) return;
+    this.#tx(() => {
+      this.#db.prepare("DELETE FROM messages WHERE task_id = ?").run(current.id);
+      this.#db.prepare("DELETE FROM tasks WHERE id = ?").run(current.id);
+    });
   }
 
   getTask(idOrRef: string): TaskItem | null {
@@ -1111,6 +1334,20 @@ export class WorkspaceStore {
       .prepare("UPDATE artifacts SET updated_at = ? WHERE id = ?")
       .run(now, art.id);
     return this.getArtifact(art.id)!;
+  }
+
+  deleteArtifact(artifactId: string): void {
+    const existing = this.getArtifact(artifactId);
+    if (!existing) return;
+    this.#tx(() => {
+      this.#db
+        .prepare(
+          "UPDATE channels SET announcement_artifact_id = NULL WHERE announcement_artifact_id = ?",
+        )
+        .run(existing.id);
+      this.#db.prepare("DELETE FROM artifacts WHERE id = ?").run(existing.id);
+    });
+    rmSync(join(this.#artifactsDir, existing.id), { recursive: true, force: true });
   }
 
   listArtifacts(channelId?: string | null): ArtifactItem[] {

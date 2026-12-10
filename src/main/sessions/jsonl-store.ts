@@ -38,6 +38,24 @@ export class JsonlSessionStore {
     return out;
   }
 
+  readRawRecords(agentId: string, limit = 800): unknown[] {
+    const path = join(this.#dir, `${agentId}.raw.jsonl`);
+    if (!existsSync(path)) return [];
+    const lines = readFileSync(path, "utf8")
+      .split("\n")
+      .filter((line) => line.trim() !== "");
+    const tail = lines.slice(-limit);
+    const out: unknown[] = [];
+    for (const line of tail) {
+      try {
+        out.push(JSON.parse(line));
+      } catch {
+        // Ignore malformed tail line
+      }
+    }
+    return out;
+  }
+
   deleteAgentFiles(agentId: string): void {
     rmSync(this.#stepsPath(agentId), { force: true });
     rmSync(join(this.#dir, `${agentId}.raw.jsonl`), { force: true });

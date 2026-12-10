@@ -3,6 +3,7 @@ import type {
   AgentProfile,
   ArtifactDetail,
   ChatMessage,
+  LiveAgentStream,
   LoopBreakerCard,
   TaskItem,
 } from "@shared/models";
@@ -15,6 +16,14 @@ export interface WakeRouterCallbacks {
   onMessageAdded(message: ChatMessage): void;
   onMessageUpdated(message: ChatMessage): void;
   onWorkingChanged(workingByChannel: Record<string, string[]>): void;
+  onLiveStreamsChanged?(liveStreams: LiveAgentStream[]): void;
+  onAgentNotification?(payload: {
+    title: string;
+    body: string;
+    channelId: string;
+    threadRootId?: string | null;
+    artifactId?: string | null;
+  }): void;
 }
 
 interface WakeJob {
@@ -32,7 +41,9 @@ export class WakeRouter {
   readonly #callbacks: WakeRouterCallbacks;
   readonly #agentQueues = new Map<string, Promise<void>>();
   readonly #workingByChannel = new Map<string, Set<string>>();
+  readonly #liveStreams = new Map<string, LiveAgentStream>();
   readonly #repliedTurnIds = new Set<string>();
+  #streamFlushTimer: ReturnType<typeof setTimeout> | null = null;
 
   #bridgeUrl = "";
   #bridgeToken = "";
@@ -64,7 +75,33 @@ export class WakeRouter {
   markTurnRepliedViaCli(turnId: string | null | undefined): void {
     if (turnId) {
       this.#repliedTurnIds.add(turnId);
+      const stream = this.#liveStreams.get(turnId);
+      if (stream && !stream.repliedViaCli) {
+        stream.repliedViaCli = true;
+        stream.updatedAt = Date.now();
+        this.#emitLiveStreamsNow();
+      }
     }
+  }
+
+  getLiveStreams(): LiveAgentStream[] {
+    return [...this.#liveStreams.values()];
+  }
+
+  #scheduleLiveStreamsEmit(): void {
+    if (this.#streamFlushTimer) return;
+    this.#streamFlushTimer = setTimeout(() => {
+      this.#streamFlushTimer = null;
+      this.#callbacks.onLiveStreamsChanged?.(this.getLiveStreams());
+    }, 65);
+  }
+
+  #emitLiveStreamsNow(): void {
+    if (this.#streamFlushTimer) {
+      clearTimeout(this.#streamFlushTimer);
+      this.#streamFlushTimer = null;
+    }
+    this.#callbacks.onLiveStreamsChanged?.(this.getLiveStreams());
   }
 
   getWorkingByChannel(): Record<string, string[]> {
@@ -269,6 +306,14 @@ export class WakeRouter {
     const maxSeqBeforeTurn =
       unread.length > 0 ? Math.max(...unread.map((m) => m.seq)) : undefined;
 
+    const images = unread
+      .flatMap((m) => m.attachments ?? [])
+      .filter((att) => att.isImage)
+      .map((att) => ({
+        path: att.filePath,
+        mediaType: att.mimeType,
+      }));
+
     const prompt = this.#buildWakePrompt({
       agent,
       channelSlug: channel.slug,
@@ -282,16 +327,49 @@ export class WakeRouter {
       bridgeFilePath,
     });
 
+    const now = Date.now();
+    const liveStream: LiveAgentStream = {
+      turnId,
+      agentId: agent.id,
+      channelId: channel.id,
+      threadRootId: job.threadRootId,
+      taskId: job.taskId,
+      streamingText: "",
+      activeToolTitle: "Starting turn…",
+      activeToolDetail: null,
+      repliedViaCli: false,
+      startedAt: now,
+      updatedAt: now,
+    };
+    this.#liveStreams.set(turnId, liveStream);
+    this.#emitLiveStreamsNow();
+
     this.#setWorking(channel.id, agent.id, true);
     try {
       const result = await this.#runner.runTurn({
         agent,
         prompt,
+        ...(images.length > 0 ? { images } : {}),
         turnId,
         bridgeUrl: this.#bridgeUrl,
         bridgeToken: this.#bridgeToken,
         cliBinDir: this.#cliBinDir,
         cliBinPath: this.#cliBinPath,
+        onStreamDelta: (delta) => {
+          const current = this.#liveStreams.get(turnId);
+          if (!current) return;
+          if (delta.textDelta) {
+            current.streamingText += delta.textDelta;
+          }
+          if (delta.toolTitle !== undefined) {
+            current.activeToolTitle = delta.toolTitle;
+          }
+          if (delta.toolDetail !== undefined) {
+            current.activeToolDetail = delta.toolDetail;
+          }
+          current.updatedAt = Date.now();
+          this.#scheduleLiveStreamsEmit();
+        },
       });
 
       if (maxSeqBeforeTurn !== undefined) {
@@ -311,9 +389,24 @@ export class WakeRouter {
           bodyMd: result.text.trim(),
         });
         this.#callbacks.onMessageAdded(posted);
+        this.#callbacks.onAgentNotification?.({
+          title: `@${agent.handle} 在 ${channel.kind === "dm" ? "私信" : `#${channel.slug}`} 回复了你`,
+          body: posted.bodyMd.slice(0, 140),
+          channelId: channel.id,
+          threadRootId: job.threadRootId,
+        });
         this.handleMessagePosted(posted);
+      } else if (result.error) {
+        this.#callbacks.onAgentNotification?.({
+          title: `@${agent.handle} 运行出错`,
+          body: result.error.slice(0, 140),
+          channelId: channel.id,
+          threadRootId: job.threadRootId,
+        });
       }
     } finally {
+      this.#liveStreams.delete(turnId);
+      this.#emitLiveStreamsNow();
       this.#setWorking(channel.id, agent.id, false);
     }
   }
@@ -403,7 +496,16 @@ export class WakeRouter {
     lines.push("Unread / recent messages:");
     for (const m of params.unread) {
       lines.push(`[msg=${m.id.slice(0, 10)}] ${this.#authorLabel(m.authorId)}:`);
-      lines.push(m.bodyMd);
+      if (m.bodyMd) {
+        lines.push(m.bodyMd);
+      }
+      if (m.attachments && m.attachments.length > 0) {
+        for (const att of m.attachments) {
+          lines.push(
+            `[Attachment: ${att.fileName} (${att.mimeType}, ${String(att.sizeBytes)} bytes) -> local file path: ${att.filePath}]`,
+          );
+        }
+      }
       lines.push("---");
     }
 

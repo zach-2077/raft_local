@@ -81,6 +81,16 @@ export interface TaskBadgeSummary {
   assigneeId: ActorId | null;
 }
 
+export interface MessageAttachmentItem {
+  id: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  filePath: string;
+  mediaUrl: string;
+  isImage: boolean;
+}
+
 export interface ChatMessage {
   seq: number;
   id: string;
@@ -90,11 +100,13 @@ export interface ChatMessage {
   authorId: ActorId;
   bodyMd: string;
   mentions: string[];
+  attachments: MessageAttachmentItem[];
   actionCard: MessageActionCardData | null;
   replyCount: number;
   replyAuthorIds: ActorId[];
   lastReplyAt: number | null;
   linkedTasks: TaskBadgeSummary[];
+  editedAt: number | null;
   createdAt: number;
 }
 
@@ -238,13 +250,51 @@ export interface SearchHit {
   createdAt: number;
 }
 
+export interface LiveAgentStream {
+  turnId: string;
+  agentId: string;
+  channelId: string;
+  threadRootId: string | null;
+  taskId: string | null;
+  streamingText: string;
+  activeToolTitle: string | null;
+  activeToolDetail: string | null;
+  repliedViaCli: boolean;
+  startedAt: number;
+  updatedAt: number;
+}
+
+export interface WorkspacePreferences {
+  desktopNotifications: boolean;
+}
+
+export interface AgentInspectInfo {
+  usage: {
+    inputTokens: number;
+    outputTokens: number;
+    reasoningTokens: number;
+    cacheReadTokens: number;
+    cacheWriteTokens: number;
+    reportedModel: string | null;
+  };
+  workspaceEntries: Array<{
+    name: string;
+    isDirectory: boolean;
+    sizeBytes: number;
+    updatedAt: number;
+  }>;
+}
+
 export interface WorkspaceSnapshot {
   dataDir: string;
+  computerName: string;
   agents: AgentProfile[];
   channels: ChannelInfo[];
   tasks: TaskItem[];
   artifacts: ArtifactItem[];
   runtimes: RuntimeAvailability[];
   workingByChannel: Record<string, string[]>;
+  liveStreams: LiveAgentStream[];
   procs: ManagedProcInfo[];
+  preferences: WorkspacePreferences;
 }

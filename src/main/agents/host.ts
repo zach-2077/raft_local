@@ -36,14 +36,22 @@ import type { WorkspaceStore } from "../db/store";
 import { expandTildePath } from "../data-dir";
 import type { JsonlSessionStore } from "../sessions/jsonl-store";
 
+export interface TurnStreamDelta {
+  textDelta?: string;
+  toolTitle?: string | null;
+  toolDetail?: string | null;
+}
+
 export interface TurnRunRequest {
   agent: AgentProfile;
   prompt: string;
+  images?: Array<{ path: string; mediaType?: string }>;
   turnId: string;
   bridgeUrl: string;
   bridgeToken: string;
   cliBinDir: string;
   cliBinPath: string;
+  onStreamDelta?: (delta: TurnStreamDelta) => void;
 }
 
 export interface TurnRunResult {
@@ -84,6 +92,7 @@ interface LiveSession {
   observer: AgentObserver;
   unsubscribeEvents: Unsubscribe;
   unsubscribeRaw: Unsubscribe;
+  activeTurnListener?: (delta: TurnStreamDelta) => void;
 }
 
 const STALL_AFTER_MS = 45_000;
@@ -328,10 +337,21 @@ export class OarAgentHost implements AgentTurnRunner {
       detail: `turn=${req.turnId.slice(0, 8)} runtime=${req.agent.runtimeId}`,
     });
 
+    let attachedLive: LiveSession | null = null;
     try {
       const live = await this.#ensureSession(req, bridgePath);
+      attachedLive = live;
       await awaitIdle(live.session);
-      const run = await promptAndWait(live.session, req.prompt);
+      live.activeTurnListener = req.onStreamDelta;
+      const images =
+        req.images && req.images.length > 0 && live.session.capabilities.images
+          ? req.images
+          : undefined;
+      const run = await promptAndWait(
+        live.session,
+        req.prompt,
+        images ? { images } : undefined,
+      );
 
       if (run.kind === "rejected") {
         const msg = `Prompt rejected (${run.code}): ${run.reason}`;
@@ -397,6 +417,9 @@ export class OarAgentHost implements AgentTurnRunner {
       });
       return { text: "", aborted: false, error: msg };
     } finally {
+      if (attachedLive) {
+        attachedLive.activeTurnListener = undefined;
+      }
       // Clear turnId after completion while keeping agent CLI access valid
       this.writeAgentBridgeFile({
         agentId: req.agent.id,
@@ -593,27 +616,52 @@ export class OarAgentHost implements AgentTurnRunner {
       }
     });
 
+    let liveRef: LiveSession | null = null;
+    const activeTools = new Map<string, string>();
     const unsubscribeEvents = session.events(
       (event) => {
-        if (event.kind === "tool_call_started") {
+        if (event.kind === "text_delta") {
+          if (event.agentPath.length === 0 && event.text) {
+            liveRef?.activeTurnListener?.({ textDelta: event.text });
+          }
+        } else if (event.kind === "tool_call_started") {
           const classified = classifyTool(runtimeId, event.tool, event.input);
           const label =
             classified.kind === "other"
               ? (event.toolName ?? event.tool)
               : toolActionLabel(classified.kind, "running");
+          const detail = (classified.detail ?? event.input ?? "").slice(0, 240);
+          activeTools.set(event.callId, label);
           this.#recordStep({
             agentId,
             kind: "tool_start",
             title: label,
-            detail: (classified.detail ?? event.input ?? "").slice(0, 240),
+            detail,
           });
+          liveRef?.activeTurnListener?.({
+            toolTitle: label,
+            toolDetail: detail || null,
+          });
+        } else if (event.kind === "tool_call_input") {
+          const prevLabel = activeTools.get(event.callId);
+          if (prevLabel) {
+            liveRef?.activeTurnListener?.({
+              toolTitle: prevLabel,
+              toolDetail: event.input.slice(0, 240) || null,
+            });
+          }
         } else if (event.kind === "tool_call_ended") {
+          activeTools.delete(event.callId);
           const out = event.content ? (toolResultText(event.content) ?? "") : "";
           this.#recordStep({
             agentId,
             kind: event.result === "failed" ? "error" : "tool_end",
             title: event.result === "failed" ? "Tool failed" : "Tool finished",
             detail: out.slice(0, 240),
+          });
+          liveRef?.activeTurnListener?.({
+            toolTitle: null,
+            toolDetail: null,
           });
         } else if (event.kind === "reasoning" && event.content.kind === "text") {
           const snippet = event.content.text.trim().slice(0, 200);
@@ -624,10 +672,16 @@ export class OarAgentHost implements AgentTurnRunner {
               title: "Thinking",
               detail: snippet,
             });
+            if (activeTools.size === 0) {
+              liveRef?.activeTurnListener?.({
+                toolTitle: "Thinking",
+                toolDetail: snippet.slice(0, 120),
+              });
+            }
           }
         }
       },
-      { coalesceText: { maxHoldMs: 400 } },
+      { coalesceText: { maxHoldMs: 80 } },
     );
 
     const observer = observeAgent(session, { stallAfterMs: STALL_AFTER_MS });
@@ -655,6 +709,7 @@ export class OarAgentHost implements AgentTurnRunner {
       unsubscribeEvents,
       unsubscribeRaw,
     };
+    liveRef = live;
     this.#live.set(agentId, live);
     return live;
   }

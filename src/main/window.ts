@@ -36,8 +36,8 @@ export function createMainWindow(): BrowserWindow {
 
   if (isSmoke) {
     const errors: string[] = [];
-    win.webContents.on("console-message", (_ev, level, message) => {
-      if (level >= 3) errors.push(message);
+    win.webContents.on("console-message", (ev) => {
+      if (ev.level === "error") errors.push(ev.message);
     });
     win.webContents.on("render-process-gone", (_ev, details) => {
       errors.push(`render-process-gone: ${details.reason}`);
@@ -46,89 +46,154 @@ export function createMainWindow(): BrowserWindow {
       setTimeout(() => {
         void win.webContents
           .executeJavaScript(
-            `new Promise((resolve) => {
+            `(async () => {
               const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-              const check = async (n) => {
-                const text = document.body?.innerText ?? "";
-                if (text.includes("general") || n > 30) {
-                  const topBar = document.querySelector('[data-slot="web-top-bar-root"]');
-                  const wsBtn = document.querySelector('[data-slot="workspace-button"]');
-                  const sidebarHdr = document.querySelector('[data-slot="sidebar-header"]');
-                  const panelHdr = document.querySelector('[data-slot="panel-header"]');
-                  const footer = document.querySelector('[data-slot="conversation-panel-footer"]');
-                  const composer = document.querySelector('[data-slot="composer"]');
-                  const input = document.querySelector('[data-slot="composer-input"]');
+              for (let i = 0; i < 30; i++) {
+                if ((document.body?.innerText ?? "").includes("general")) break;
+                await sleep(100);
+              }
 
-                  let mentionPopupOpened = false;
-                  let mentionAutofilled = "";
-                  let agentsAfterDelete = -1;
+              const text = document.body?.innerText ?? "";
+              const topBar = document.querySelector('[data-slot="web-top-bar-root"]');
+              const sidebarHdr = document.querySelector('[data-slot="sidebar-header"]');
+              const panelHdr = document.querySelector('[data-slot="panel-header"]');
+              const footer = document.querySelector('[data-slot="conversation-panel-footer"]');
+              const composer = document.querySelector('[data-slot="composer"]');
+              const input = document.querySelector('[data-slot="composer-input"]');
 
-                  if (input) {
-                    const ag = await window.raftLocal.createAgent({
-                      handle: "testbot",
-                      name: "Test Bot",
-                      runtimeId: "pi",
-                    });
-                    await sleep(80);
+              const topBarHeight = topBar ? Math.round(topBar.getBoundingClientRect().height) : 0;
+              const sidebarHeaderBottom = sidebarHdr ? Math.round(sidebarHdr.getBoundingClientRect().bottom) : 0;
+              const panelHeaderBottom = panelHdr ? Math.round(panelHdr.getBoundingClientRect().bottom) : 0;
+              const footerWidth = footer ? Math.round(footer.getBoundingClientRect().width) : 0;
+              const composerWidth = composer ? Math.round(composer.getBoundingClientRect().width) : 0;
+              const inputWidth = input ? Math.round(input.getBoundingClientRect().width) : 0;
 
-                    input.focus();
-                    const setter = Object.getOwnPropertyDescriptor(
-                      HTMLTextAreaElement.prototype,
-                      "value",
-                    )?.set;
-                    setter?.call(input, "hi @te");
-                    input.setSelectionRange(6, 6);
-                    input.dispatchEvent(new Event("input", { bubbles: true }));
-                    await sleep(80);
+              let mentionPopupOpened = false;
+              let mentionAutofilled = "";
+              let agentsAfterDelete = -1;
+              let mediaProtocolOk = false;
+              let threadPanelWidth = 0;
+              let profilePanelWidth = 0;
+              let newChannelInitialAgents = -1;
 
-                    const popup = document.querySelector('[data-slot="composer-suggestion-list"]');
-                    mentionPopupOpened = Boolean(popup && popup.textContent?.includes("@testbot"));
+              if (input) {
+                const savedAtt = await window.raftLocal.saveAttachment({
+                  fileName: "smoke.png",
+                  mimeType: "image/png",
+                  bytes: new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]),
+                });
+                const mediaRes = await fetch(savedAtt.mediaUrl);
+                mediaProtocolOk = mediaRes.status === 200;
 
-                    input.dispatchEvent(
-                      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
-                    );
-                    await sleep(80);
-                    mentionAutofilled = input.value;
+                const ag = await window.raftLocal.createAgent({
+                  handle: "testbot",
+                  name: "Test Bot",
+                  runtimeId: "pi",
+                });
+                await sleep(80);
 
-                    await window.raftLocal.deleteAgent(ag.id);
-                    const snap = await window.raftLocal.getSnapshot();
-                    agentsAfterDelete = snap.agents.length;
-                  }
+                // Verify new channel does not auto-add agents unless invited
+                const room = await window.raftLocal.createChannel({
+                  slug: "fresh-room",
+                  name: "fresh-room",
+                });
+                newChannelInitialAgents = room.memberIds.filter((id) => id !== "me").length;
 
-                  resolve({
-                    ok:
-                      text.includes("general") &&
-                      Boolean(topBar) &&
-                      mentionPopupOpened &&
-                      mentionAutofilled === "hi @testbot " &&
-                      agentsAfterDelete === 0,
-                    topBarHeight: topBar ? Math.round(topBar.getBoundingClientRect().height) : 0,
-                    wsBtnWidth: wsBtn ? Math.round(wsBtn.getBoundingClientRect().width) : 0,
-                    sidebarHeaderBottom: sidebarHdr ? Math.round(sidebarHdr.getBoundingClientRect().bottom) : 0,
-                    panelHeaderBottom: panelHdr ? Math.round(panelHdr.getBoundingClientRect().bottom) : 0,
-                    footerWidth: footer ? Math.round(footer.getBoundingClientRect().width) : 0,
-                    composerWidth: composer ? Math.round(composer.getBoundingClientRect().width) : 0,
-                    inputWidth: input ? Math.round(input.getBoundingClientRect().width) : 0,
-                    mentionPopupOpened,
-                    mentionAutofilled,
-                    agentsAfterDelete,
-                  });
-                } else {
-                  setTimeout(() => void check(n + 1), 100);
+                // Test @mention autocomplete
+                input.focus();
+                const setter = Object.getOwnPropertyDescriptor(
+                  HTMLTextAreaElement.prototype,
+                  "value",
+                )?.set;
+                setter?.call(input, "hi @te");
+                input.setSelectionRange(6, 6);
+                input.dispatchEvent(new Event("input", { bubbles: true }));
+                await sleep(80);
+
+                const popup = document.querySelector('[data-slot="composer-suggestion-list"]');
+                mentionPopupOpened = Boolean(popup && popup.textContent?.includes("@testbot"));
+
+                input.dispatchEvent(
+                  new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+                );
+                await sleep(80);
+                mentionAutofilled = input.value;
+
+                // Send a message without @mention (so no live CLI turn spawns) and test Reply in Thread!
+                await window.raftLocal.sendMessage({
+                  channelId: "ch_general",
+                  bodyMd: "Checking thread panel and profile panel @me",
+                });
+                await sleep(120);
+
+                const replyBtn = document.querySelector('[aria-label="在线程中回复"]');
+                if (replyBtn) {
+                  replyBtn.click();
+                  await sleep(120);
+                  const tp = document.querySelector('[data-slot="thread-panel-root"]');
+                  threadPanelWidth = tp ? Math.round(tp.getBoundingClientRect().width) : 0;
                 }
+
+                // Switch to DM with @testbot and click Agent Profile button in header
+                const dm = await window.raftLocal.openDm(ag.id);
+                const sidebarItems = Array.from(document.querySelectorAll('[data-slot="sidebar-item"]'));
+                const dmBtn = sidebarItems.find((el) => el.textContent?.includes("@testbot"));
+                if (dmBtn) {
+                  dmBtn.click();
+                  await sleep(120);
+                  const profToggle = document.querySelector('[aria-label="Agent 详情"]');
+                  if (profToggle) {
+                    profToggle.click();
+                    await sleep(120);
+                    const bodyText = document.body?.innerText ?? "";
+                    if (bodyText.includes("Recent activity") && bodyText.includes("Runtime config")) {
+                      const panels = document.querySelectorAll('[data-slot="resizable-panel"]');
+                      const rightPanel = panels[1];
+                      profilePanelWidth = rightPanel
+                        ? Math.round(rightPanel.getBoundingClientRect().width)
+                        : 0;
+                    }
+                  }
+                }
+                void dm;
+
+                await window.raftLocal.deleteChannel(room.id);
+                await window.raftLocal.deleteAgent(ag.id);
+                const snap = await window.raftLocal.getSnapshot();
+                agentsAfterDelete = snap.agents.length;
+              }
+
+              return {
+                ok:
+                  text.includes("general") &&
+                  Boolean(topBar) &&
+                  mediaProtocolOk &&
+                  newChannelInitialAgents === 0 &&
+                  mentionPopupOpened &&
+                  mentionAutofilled === "hi @testbot " &&
+                  threadPanelWidth > 250 &&
+                  profilePanelWidth > 250 &&
+                  agentsAfterDelete === 0,
+                topBarHeight,
+                sidebarHeaderBottom,
+                panelHeaderBottom,
+                footerWidth,
+                composerWidth,
+                inputWidth,
+                mediaProtocolOk,
+                newChannelInitialAgents,
+                mentionPopupOpened,
+                mentionAutofilled,
+                threadPanelWidth,
+                profilePanelWidth,
+                agentsAfterDelete,
               };
-              void check(0);
-            })`,
+            })()`,
           )
           .then((res: {
             ok: boolean;
-            topBarHeight: number;
-            wsBtnWidth: number;
-            sidebarHeaderBottom: number;
-            panelHeaderBottom: number;
             footerWidth: number;
             composerWidth: number;
-            inputWidth: number;
           }) => {
             if (!res.ok || errors.length > 0 || res.composerWidth < res.footerWidth - 64) {
               console.error("Smoke check failed:", { res, errors });

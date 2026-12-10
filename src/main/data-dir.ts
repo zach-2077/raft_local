@@ -8,6 +8,8 @@ export interface DataPaths {
   dbPath: string;
   sessionsDir: string;
   artifactsDir: string;
+  attachmentsDir: string;
+  preferencesPath: string;
   agentWorkspacesDir: string;
 }
 
@@ -61,6 +63,8 @@ export function resolveDataPaths(overrideDir?: string): DataPaths {
 
   const sessionsDir = join(rootDir, "sessions");
   const artifactsDir = join(rootDir, "artifacts");
+  const attachmentsDir = join(rootDir, "attachments");
+  const preferencesPath = join(rootDir, "preferences.json");
   const agentWorkspacesDir = isCustomRoot
     ? join(rootDir, "agent")
     : join(homedir(), ".raft_local", "agent");
@@ -68,6 +72,7 @@ export function resolveDataPaths(overrideDir?: string): DataPaths {
   mkdirSync(rootDir, { recursive: true });
   mkdirSync(sessionsDir, { recursive: true });
   mkdirSync(artifactsDir, { recursive: true });
+  mkdirSync(attachmentsDir, { recursive: true });
   mkdirSync(agentWorkspacesDir, { recursive: true });
 
   return {
@@ -75,6 +80,8 @@ export function resolveDataPaths(overrideDir?: string): DataPaths {
     dbPath: join(rootDir, "workspace.sqlite"),
     sessionsDir,
     artifactsDir,
+    attachmentsDir,
+    preferencesPath,
     agentWorkspacesDir,
   };
 }

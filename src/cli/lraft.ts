@@ -356,6 +356,13 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (group === "task" && sub === "delete") {
+    const ref = typeof flags["ref"] === "string" ? flags["ref"] : (extraPos[0] ?? "");
+    const data = await callApi(conn, "POST", "/api/task/delete", { ref });
+    process.stdout.write(`Deleted task ${String(data["deletedRef"])}\n`);
+    return;
+  }
+
   if (group === "task" && sub === "reply") {
     const ref = typeof flags["ref"] === "string" ? flags["ref"] : (extraPos[0] ?? "");
     const flagBody = typeof flags["body"] === "string" ? flags["body"] : "";

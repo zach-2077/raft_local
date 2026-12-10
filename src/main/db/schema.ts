@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 export function applyMigrations(db: DatabaseSync): void {
   db.exec(`
@@ -11,7 +11,7 @@ export function applyMigrations(db: DatabaseSync): void {
   `);
 
   const row = db.prepare("PRAGMA user_version").get() as { user_version?: number } | undefined;
-  const currentVersion = row?.user_version ?? 0;
+  let currentVersion = row?.user_version ?? 0;
 
   if (currentVersion === 0) {
     db.exec("BEGIN IMMEDIATE");
@@ -57,6 +57,15 @@ export function applyMigrations(db: DatabaseSync): void {
           PRIMARY KEY (channel_id, actor_id)
         );
 
+        CREATE TABLE IF NOT EXISTS attachments (
+          id TEXT PRIMARY KEY,
+          file_name TEXT NOT NULL,
+          mime_type TEXT NOT NULL,
+          size_bytes INTEGER NOT NULL,
+          file_path TEXT NOT NULL,
+          created_at INTEGER NOT NULL
+        );
+
         CREATE TABLE IF NOT EXISTS messages (
           seq INTEGER PRIMARY KEY AUTOINCREMENT,
           id TEXT NOT NULL UNIQUE,
@@ -66,7 +75,9 @@ export function applyMigrations(db: DatabaseSync): void {
           author_id TEXT NOT NULL,
           body_md TEXT NOT NULL,
           mentions_json TEXT NOT NULL DEFAULT '[]',
+          attachments_json TEXT NOT NULL DEFAULT '[]',
           action_card_json TEXT,
+          edited_at INTEGER,
           created_at INTEGER NOT NULL
         );
 
@@ -161,6 +172,30 @@ export function applyMigrations(db: DatabaseSync): void {
       db.exec(`
         ALTER TABLE agents ADD COLUMN effort TEXT;
         ALTER TABLE agents ADD COLUMN service_tier TEXT;
+        PRAGMA user_version = 2;
+      `);
+      db.exec("COMMIT");
+      currentVersion = 2;
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  if (currentVersion === 2) {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS attachments (
+          id TEXT PRIMARY KEY,
+          file_name TEXT NOT NULL,
+          mime_type TEXT NOT NULL,
+          size_bytes INTEGER NOT NULL,
+          file_path TEXT NOT NULL,
+          created_at INTEGER NOT NULL
+        );
+        ALTER TABLE messages ADD COLUMN attachments_json TEXT NOT NULL DEFAULT '[]';
+        ALTER TABLE messages ADD COLUMN edited_at INTEGER;
         PRAGMA user_version = ${SCHEMA_VERSION};
       `);
       db.exec("COMMIT");
