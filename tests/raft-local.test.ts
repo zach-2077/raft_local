@@ -561,6 +561,16 @@ describe("RaftLocal core storage, wake router, and CLI bridge", () => {
     ]);
     expect(store.getTask("#general:#1")?.status).toBe("done");
 
+    await execFileAsync(CLI_PATH, [
+      "--bridge",
+      bridgeFile,
+      "task",
+      "delete",
+      "--ref",
+      "#general:#1",
+    ]);
+    expect(store.getTask("#general:#1")).toBeNull();
+
     // 4. artifact publish
     const htmlFile = join(dir, "demo.html");
     writeFileSync(htmlFile, "<!doctype html><h1>Local Porthole Demo</h1>", "utf8");
@@ -637,5 +647,132 @@ describe("RaftLocal core storage, wake router, and CLI bridge", () => {
     const piCatalog = await host.listModels("pi");
     expect(piCatalog.status).toBe("ok");
     expect(piCatalog.models.length).toBeGreaterThan(0);
+  });
+
+  it("streams live text/tool deltas, forwards image attachments to turns, and supports channel/message/artifact lifecycle", async () => {
+    const { dir, store } = createTempWorkspace();
+
+    // 1. Custom channel rename & delete (+ #general guard)
+    expect(() => store.deleteChannel("ch_general")).toThrow();
+    const customCh = store.createChannel({
+      slug: "ui-polish",
+      name: "ui-polish",
+      description: "Frontend design",
+    });
+    const renamedCh = store.updateChannel({
+      channelId: customCh.id,
+      slug: "desktop-ui",
+      description: "RaftLocal UI polish",
+    });
+    expect(renamedCh.slug).toBe("desktop-ui");
+    expect(renamedCh.description).toBe("RaftLocal UI polish");
+
+    // 2. Save image & file attachments + message edit & delete syncing FTS5
+    const imgAtt = store.saveAttachment({
+      fileName: "screenshot.png",
+      mimeType: "image/png",
+      bytes: new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]),
+    });
+    expect(imgAtt.isImage).toBe(true);
+    expect(imgAtt.mediaUrl).toBe(`raftlocal-media://attachment/${imgAtt.id}`);
+    expect(existsSync(imgAtt.filePath)).toBe(true);
+
+    const coder = store.createAgent({
+      handle: "coder",
+      name: "Coder",
+      runtimeId: "claude",
+    });
+
+    let observedMidTurnStreams = 0;
+    let observedStreamingText = "";
+    let observedActiveTool = "";
+
+    const runner = new FakeTurnRunner(dir, async (req) => {
+      req.onStreamDelta?.({
+        toolTitle: "Reading file",
+        toolDetail: "src/App.tsx",
+      });
+      req.onStreamDelta?.({
+        textDelta: "Checking the screenshot ",
+      });
+      req.onStreamDelta?.({
+        textDelta: "and fixing layout.",
+      });
+      const active = router.getLiveStreams();
+      observedMidTurnStreams = active.length;
+      observedStreamingText = active[0]?.streamingText ?? "";
+      observedActiveTool = active[0]?.activeToolTitle ?? "";
+      return {
+        text: "Checking the screenshot and fixing layout.",
+        aborted: false,
+        error: null,
+      };
+    });
+
+    const router = new WakeRouter({
+      store,
+      runner,
+      callbacks: {
+        onMessageAdded: () => {},
+        onMessageUpdated: () => {},
+        onWorkingChanged: () => {},
+        onLiveStreamsChanged: () => {},
+      },
+    });
+    router.configureBridge({
+      bridgeUrl: "http://127.0.0.1:9999",
+      bridgeToken: "tok",
+      cliBinDir: dir,
+      cliBinPath: CLI_PATH,
+    });
+
+    const msgWithImg = store.appendMessage({
+      channelId: renamedCh.id,
+      authorId: "me",
+      bodyMd: "Look at this UI bug @coder",
+      attachments: [imgAtt],
+    });
+    expect(msgWithImg.attachments).toHaveLength(1);
+
+    router.handleMessagePosted(msgWithImg);
+    await router.drain();
+
+    expect(observedMidTurnStreams).toBe(1);
+    expect(observedActiveTool).toBe("Reading file");
+    expect(observedStreamingText).toBe("Checking the screenshot and fixing layout.");
+    expect(router.getLiveStreams()).toHaveLength(0);
+    expect(runner.calls[0]?.images).toEqual([
+      { path: imgAtt.filePath, mediaType: "image/png" },
+    ]);
+    expect(runner.calls[0]?.prompt).toContain(imgAtt.filePath);
+
+    // Edit message updates editedAt and FTS5 index
+    const edited = store.updateMessage({
+      messageId: msgWithImg.id,
+      bodyMd: "Updated distinctive keyword xylophone @coder",
+    });
+    expect(edited.editedAt).not.toBeNull();
+    expect(store.searchMessages("xylophone")).toHaveLength(1);
+
+    // Delete message removes it from FTS5 index
+    store.deleteMessage(edited.id);
+    expect(store.searchMessages("xylophone")).toHaveLength(0);
+
+    // Artifact delete cleans up disk folder
+    const art = store.publishArtifact({
+      channelId: renamedCh.id,
+      title: "Temp Preview",
+      kind: "html",
+      contentText: "<p>hello</p>",
+    });
+    const artFile = art.versions[0]!.filePath;
+    expect(existsSync(artFile)).toBe(true);
+    store.deleteArtifact(art.id);
+    expect(store.getArtifact(art.id)).toBeNull();
+    expect(existsSync(artFile)).toBe(false);
+
+    // Delete custom channel cascades remaining messages
+    store.deleteChannel(renamedCh.id);
+    expect(store.getChannel(renamedCh.id)).toBeNull();
   });
 });
