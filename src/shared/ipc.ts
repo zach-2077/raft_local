@@ -189,6 +189,7 @@ export interface RaftLocalApi {
 
   stopProc(procId: string): Promise<void>;
   setPreferences(patch: Partial<WorkspacePreferences>): Promise<WorkspacePreferences>;
+  pickUserAvatar(): Promise<string | null>;
 
   subscribe(listener: (event: WorkspacePushEvent) => void): () => void;
 }

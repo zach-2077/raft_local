@@ -237,6 +237,23 @@ export function createMainWindow(): BrowserWindow {
                 agentsAfterDelete = snap.agents.length;
               }
 
+              // Verify top-bar user avatar button navigates to Settings and applies custom pixel avatar
+              let userAvatarCustomOk = false;
+              const topAvatarBtn = document.querySelector('[data-testid="topbar-user-avatar"]');
+              if (topAvatarBtn) {
+                topAvatarBtn.click();
+                await sleep(100);
+                const pixelOpt = document.querySelector('[data-testid="user-pixel-option"]');
+                if (pixelOpt) {
+                  pixelOpt.click();
+                  await sleep(100);
+                  const topImg = topAvatarBtn.querySelector('[data-slot="avatar-image"]');
+                  userAvatarCustomOk = Boolean(
+                    topImg && topImg.getAttribute("src")?.startsWith("data:image/svg+xml"),
+                  );
+                }
+              }
+
               return {
                 ok:
                   text.includes("general") &&
@@ -248,6 +265,7 @@ export function createMainWindow(): BrowserWindow {
                   uninvitedMentionBlocked &&
                   i18nSwitchOk &&
                   pixelAvatarRendered &&
+                  userAvatarCustomOk &&
                   headerAligned &&
                   threadPanelWidth > 250 &&
                   profilePanelWidth > 250 &&
@@ -265,6 +283,7 @@ export function createMainWindow(): BrowserWindow {
                 uninvitedMentionBlocked,
                 i18nSwitchOk,
                 pixelAvatarRendered,
+                userAvatarCustomOk,
                 headerAligned,
                 headerCenterDelta,
                 threadPanelWidth,

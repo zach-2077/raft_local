@@ -7,6 +7,7 @@ import {
 } from "@botiverse/raft-ui";
 import type { AgentProfile } from "@shared/models";
 import { getPixelAvatarDataUri } from "@shared/pixel-avatar";
+import { useWorkspaceStore } from "../store/workspace";
 
 function presenceForStatus(
   status: AgentProfile["status"],
@@ -25,23 +26,53 @@ function presenceForStatus(
   }
 }
 
+function initialsFromUserName(name: string): string {
+  const trimmed = name.trim();
+  if (!trimmed) return "ME";
+  const parts = trimmed.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0]!.charAt(0)}${parts[1]!.charAt(0)}`.toUpperCase();
+  }
+  return trimmed.slice(0, 2).toUpperCase();
+}
+
 export function ActorAvatar({
   actorId,
   agents,
   size = "md",
   showPresence = false,
   seedOverride,
+  humanShape = false,
 }: {
   actorId: string;
   agents: AgentProfile[];
   size?: AvatarSize;
   showPresence?: boolean;
   seedOverride?: string;
+  humanShape?: boolean;
 }) {
+  const userName = useWorkspaceStore((s) => s.preferences.userName);
+  const userAvatarSeed = useWorkspaceStore((s) => s.preferences.userAvatarSeed);
+  const userAvatarImageUrl = useWorkspaceStore((s) => s.preferences.userAvatarImageUrl);
+
   if (actorId === "me" && !seedOverride) {
+    const label = userName.trim() || "Me";
+    const initials = initialsFromUserName(userName);
+    const customSrc =
+      userAvatarImageUrl ??
+      (userAvatarSeed ? getPixelAvatarDataUri(userAvatarSeed) : null);
+    const isPixel = !userAvatarImageUrl && Boolean(userAvatarSeed);
+
     return (
       <Avatar type="human" size={size}>
-        <AvatarFallback>ME</AvatarFallback>
+        {customSrc ? (
+          <AvatarImage
+            src={customSrc}
+            alt={label}
+            className={isPixel ? "[image-rendering:pixelated]" : "object-cover"}
+          />
+        ) : null}
+        <AvatarFallback>{initials}</AvatarFallback>
         {showPresence ? <AvatarBadge presence="online" /> : null}
       </Avatar>
     );
@@ -56,7 +87,7 @@ export function ActorAvatar({
     .toUpperCase();
 
   return (
-    <Avatar type="agent" size={size}>
+    <Avatar type={humanShape ? "human" : "agent"} size={size}>
       <AvatarImage
         src={pixelSrc}
         alt={agent?.name ?? actorId}

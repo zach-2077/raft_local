@@ -1028,11 +1028,20 @@ function AgentProfileColumn({ agentId }: { agentId: string }) {
     "profile",
   );
   const [inspect, setInspect] = useState<AgentInspectInfo | null>(null);
+  const lastStepId = steps[steps.length - 1]?.id ?? null;
 
   useEffect(() => {
     if (!agentId) return;
     void window.raftLocal.inspectAgent(agentId).then(setInspect);
-  }, [agentId, steps.length, tab]);
+  }, [agentId, lastStepId, agent?.status, tab]);
+
+  useEffect(() => {
+    if (!agentId || agent?.status !== "working") return;
+    const timer = window.setInterval(() => {
+      void window.raftLocal.inspectAgent(agentId).then(setInspect);
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [agentId, agent?.status]);
 
   if (!agent) return null;
 
@@ -1642,6 +1651,24 @@ function AgentProfileColumn({ agentId }: { agentId: string }) {
                       </TextMono>
                     </DescriptionDetails>
                   </DescriptionItem>
+                  {(inspect?.usage.contextTokens ?? 0) > 0 ? (
+                    <DescriptionItem>
+                      <DescriptionTerm>
+                        {t("上下文窗口", "Context window")}
+                      </DescriptionTerm>
+                      <DescriptionDetails>
+                        <TextMono size="code">
+                          {(inspect?.usage.contextTokens ?? 0).toLocaleString()}
+                          {inspect?.usage.contextWindow
+                            ? ` / ${inspect.usage.contextWindow.toLocaleString()}`
+                            : ""}
+                          {inspect?.usage.contextPercent != null
+                            ? ` (${String(inspect.usage.contextPercent)}%)`
+                            : ""}
+                        </TextMono>
+                      </DescriptionDetails>
+                    </DescriptionItem>
+                  ) : null}
                   <DescriptionItem>
                     <DescriptionTerm>{t("当前模型", "Active model")}</DescriptionTerm>
                     <DescriptionDetails>

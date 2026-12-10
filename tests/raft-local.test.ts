@@ -821,22 +821,31 @@ describe("RaftLocal core storage, wake router, and CLI bridge", () => {
     store.deleteChannel(renamedCh.id);
     expect(store.getChannel(renamedCh.id)).toBeNull();
 
-    // Workspace preferences persist desktopNotifications + language ("zh" | "en") + replyInThread
+    // Workspace preferences persist desktopNotifications + language ("zh" | "en") + replyInThread + user profile
     const prefsPath = join(dir, "preferences.json");
     expect(loadPreferences(prefsPath)).toEqual({
       desktopNotifications: true,
       language: "zh",
       replyInThread: true,
+      userName: "",
+      userAvatarSeed: null,
+      userAvatarImageUrl: null,
     });
     savePreferences(prefsPath, {
       desktopNotifications: false,
       language: "en",
       replyInThread: false,
+      userName: "",
+      userAvatarSeed: null,
+      userAvatarImageUrl: null,
     });
     expect(loadPreferences(prefsPath)).toEqual({
       desktopNotifications: false,
       language: "en",
       replyInThread: false,
+      userName: "",
+      userAvatarSeed: null,
+      userAvatarImageUrl: null,
     });
   });
 
@@ -930,5 +939,159 @@ describe("RaftLocal core storage, wake router, and CLI bridge", () => {
     // Changing runtimeId clears all channel session bindings cleanly
     store.updateAgent({ id: bot.id, runtimeId: "codex" });
     expect(store.listAgentChannelSessions(bot.id)).toHaveLength(0);
+  });
+
+  it("summarizes full-stream OAR usage across >800 lines, live Claude message_deltas, multiple sessions/restarts, and persists user avatar prefs", () => {
+    const dir = mkdtempSync(join(tmpdir(), "raft-local-usage-"));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+
+    const jsonl = new JsonlSessionStore(dir);
+    const agentId = "ag_usage_test";
+
+    // Session A: initial model event + 1000 text_delta frames + live Claude message_delta mid-turn
+    jsonl.appendRawEvent(agentId, {
+      sessionId: "sess_ch_1",
+      agentPath: [],
+      seq: 1,
+      kind: "frame",
+      body: {
+        events: [{ kind: "model", model: "gpt-sol-latest[1m]" }],
+      },
+    });
+    for (let i = 2; i <= 1005; i++) {
+      jsonl.appendRawEvent(agentId, {
+        sessionId: "sess_ch_1",
+        agentPath: [],
+        seq: i,
+        kind: "frame",
+        body: {
+          events: [{ kind: "text_delta", text: "chunk" }],
+        },
+      });
+    }
+    jsonl.appendRawEvent(agentId, {
+      sessionId: "sess_ch_1",
+      agentPath: [],
+      seq: 1006,
+      kind: "frame",
+      body: {
+        type: "stream_event",
+        events: [],
+        native: {
+          type: "stream_event",
+          event: {
+            type: "message_delta",
+            usage: {
+              input_tokens: 100,
+              output_tokens: 50,
+              cache_read_input_tokens: 900,
+              cache_creation_input_tokens: 200,
+            },
+          },
+        },
+      },
+    });
+
+    // Mid-turn before result/success: live message_delta tokens and model past 1000 lines are reported!
+    const midTurn = jsonl.summarizeAgentUsage(agentId);
+    expect(midTurn.reportedModel).toBe("gpt-sol-latest[1m]");
+    expect(midTurn.inputTokens).toBe(1200);
+    expect(midTurn.outputTokens).toBe(50);
+    expect(midTurn.cacheReadTokens).toBe(900);
+    expect(midTurn.cacheWriteTokens).toBe(200);
+
+    // Turn finishes with authoritative OAR usage event: replaces live delta without double-counting
+    jsonl.appendRawEvent(agentId, {
+      sessionId: "sess_ch_1",
+      agentPath: [],
+      seq: 1007,
+      kind: "frame",
+      body: {
+        events: [
+          {
+            kind: "usage",
+            usage: {
+              tokens: { input: 1200, output: 50, cacheRead: 900, cacheWrite: 200 },
+              total: { input: 1200, output: 50, cacheRead: 900, cacheWrite: 200 },
+            },
+          },
+        ],
+      },
+    });
+
+    // Even after 900 more streaming frames in Turn 2, Turn 1 usage is NOT lost
+    for (let i = 1008; i <= 1910; i++) {
+      jsonl.appendRawEvent(agentId, {
+        sessionId: "sess_ch_1",
+        agentPath: [],
+        seq: i,
+        kind: "frame",
+        body: {
+          events: [{ kind: "text_delta", text: "turn2" }],
+        },
+      });
+    }
+    const afterStreaming = jsonl.summarizeAgentUsage(agentId);
+    expect(afterStreaming.inputTokens).toBe(1200);
+    expect(afterStreaming.outputTokens).toBe(50);
+
+    // App restart resumes sess_ch_1 (seq resets to 1) + separate channel sess_ch_2 with context window
+    jsonl.appendRawEvent(agentId, {
+      sessionId: "sess_ch_1",
+      agentPath: [],
+      seq: 1,
+      kind: "frame",
+      body: {
+        events: [
+          {
+            kind: "usage",
+            usage: {
+              total: { input: 300, output: 25, cacheRead: 100, cacheWrite: 0 },
+            },
+          },
+        ],
+      },
+    });
+    jsonl.appendRawEvent(agentId, {
+      sessionId: "sess_ch_2",
+      agentPath: [],
+      seq: 1,
+      kind: "frame",
+      body: {
+        events: [
+          {
+            kind: "usage",
+            usage: {
+              context: { tokens: 31311, contextWindow: 1048576, percent: 3 },
+              total: { input: 500, output: 75 },
+            },
+          },
+        ],
+      },
+    });
+
+    const combined = jsonl.summarizeAgentUsage(agentId);
+    expect(combined.inputTokens).toBe(2000);
+    expect(combined.outputTokens).toBe(150);
+    expect(combined.cacheReadTokens).toBe(1000);
+    expect(combined.cacheWriteTokens).toBe(200);
+    expect(combined.contextTokens).toBe(31311);
+    expect(combined.contextWindow).toBe(1048576);
+    expect(combined.contextPercent).toBe(3);
+
+    // User profile & avatar preferences round-trip
+    const prefsPath = join(dir, "preferences.json");
+    savePreferences(prefsPath, {
+      desktopNotifications: true,
+      language: "zh",
+      replyInThread: true,
+      userName: "Zach",
+      userAvatarSeed: "zach-pixel-42",
+      userAvatarImageUrl: null,
+    });
+    const loadedPrefs = loadPreferences(prefsPath);
+    expect(loadedPrefs.userName).toBe("Zach");
+    expect(loadedPrefs.userAvatarSeed).toBe("zach-pixel-42");
+    expect(loadedPrefs.userAvatarImageUrl).toBeNull();
   });
 });

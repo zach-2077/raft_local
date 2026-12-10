@@ -278,6 +278,9 @@ export interface WorkspacePreferences {
   desktopNotifications: boolean;
   language: UiLanguage;
   replyInThread: boolean;
+  userName: string;
+  userAvatarSeed: string | null;
+  userAvatarImageUrl: string | null;
 }
 
 export interface AgentChannelSessionBinding {
@@ -295,6 +298,9 @@ export interface AgentInspectInfo {
     reasoningTokens: number;
     cacheReadTokens: number;
     cacheWriteTokens: number;
+    contextTokens: number | null;
+    contextWindow: number | null;
+    contextPercent: number | null;
     reportedModel: string | null;
   };
   workspaceEntries: Array<{

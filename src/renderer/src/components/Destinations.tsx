@@ -14,6 +14,8 @@ import {
   EmptyStateContent,
   EmptyStateIcon,
   EmptyStateTitle,
+  Field,
+  FieldLabel,
   InboxItem,
   InboxItemBody,
   InboxItemContent,
@@ -23,6 +25,7 @@ import {
   InboxItemTimestamp,
   InboxItemTitle,
   InboxItemTrigger,
+  Input,
   Panel,
   PanelActions,
   PanelBody,
@@ -71,7 +74,9 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  RotateCcw,
   Trash2,
+  Upload,
 } from "lucide-react";
 import type { ActivityFeedEntry, TaskStatus, UiLanguage } from "@shared/models";
 import { createPixelAvatarCandidates } from "@shared/pixel-avatar";
@@ -750,12 +755,32 @@ export function AgentsDestination() {
 
 export function SettingsDestination() {
   const dataDir = useWorkspaceStore((s) => s.dataDir);
+  const agents = useWorkspaceStore((s) => s.agents);
   const procs = useWorkspaceStore((s) => s.procs);
   const preferences = useWorkspaceStore((s) => s.preferences);
   const { mode, setMode } = useTheme();
   const { t } = useI18n();
 
+  const [nameDraft, setNameDraft] = useState(preferences.userName);
+  const [pixelCandidates, setPixelCandidates] = useState<string[]>(() =>
+    createPixelAvatarCandidates(preferences.userName || "me", 6),
+  );
+
+  useEffect(() => {
+    setNameDraft(preferences.userName);
+  }, [preferences.userName]);
+
   const runningCount = procs.filter((p) => p.status === "running").length;
+  const hasCustomAvatar = Boolean(
+    preferences.userAvatarImageUrl || preferences.userAvatarSeed,
+  );
+
+  const commitUserName = (raw: string) => {
+    const trimmed = raw.trim();
+    if (trimmed !== preferences.userName) {
+      void window.raftLocal.setPreferences({ userName: trimmed });
+    }
+  };
 
   return (
     <Panel className="flex h-full flex-col">
@@ -769,6 +794,130 @@ export function SettingsDestination() {
 
       <PanelBody className="min-h-0 flex-1">
         <PanelScrollViewport className="h-full" contentClassName="max-w-2xl space-y-5 p-6">
+          <Card>
+            <CardHeader>
+              <CardTitle>
+                {t("个人资料与头像", "Your Profile & Avatar")}
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4 pt-2">
+              <div className="flex flex-wrap items-center gap-4">
+                <ActorAvatar actorId="me" agents={agents} size="xl" showPresence />
+                <div className="min-w-0 flex-1 space-y-2">
+                  <TextSans size="small" variant="note">
+                    {t(
+                      "上传本地图片或选择像素头像，所有频道与线程消息将实时更新。",
+                      "Upload a local image or pick a pixel avatar. Updates live across all channels and threads.",
+                    )}
+                  </TextSans>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      data-testid="upload-user-avatar"
+                      onClick={() => {
+                        void window.raftLocal.pickUserAvatar();
+                      }}
+                    >
+                      <Upload className="size-3.5" />
+                      {t("上传本地图片", "Upload image")}
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      data-testid="reroll-user-pixel-avatar"
+                      onClick={() => {
+                        const next = createPixelAvatarCandidates(
+                          nameDraft || "me",
+                          6,
+                        );
+                        setPixelCandidates(next);
+                        if (next[0]) {
+                          void window.raftLocal.setPreferences({
+                            userAvatarSeed: next[0],
+                            userAvatarImageUrl: null,
+                          });
+                        }
+                      }}
+                    >
+                      <Dices className="size-3.5" />
+                      {t("随机像素头像", "Random pixel avatar")}
+                    </Button>
+                    {hasCustomAvatar ? (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          void window.raftLocal.setPreferences({
+                            userAvatarSeed: null,
+                            userAvatarImageUrl: null,
+                          });
+                        }}
+                      >
+                        <RotateCcw className="size-3.5" />
+                        {t("恢复默认字母", "Reset to initials")}
+                      </Button>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <TextMono size="meta" variant="note">
+                  {t("点选像素头像", "Pick a pixel avatar")}
+                </TextMono>
+                <div className="flex flex-wrap items-center gap-2">
+                  {pixelCandidates.map((cand) => {
+                    const selected =
+                      !preferences.userAvatarImageUrl &&
+                      preferences.userAvatarSeed === cand;
+                    return (
+                      <button
+                        key={cand}
+                        type="button"
+                        data-testid="user-pixel-option"
+                        onClick={() => {
+                          void window.raftLocal.setPreferences({
+                            userAvatarSeed: cand,
+                            userAvatarImageUrl: null,
+                          });
+                        }}
+                        className={`cursor-pointer rounded-full p-0.5 transition-transform hover:scale-105 ${
+                          selected
+                            ? "ring-2 ring-line-strong"
+                            : "opacity-75 hover:opacity-100"
+                        }`}
+                      >
+                        <ActorAvatar
+                          actorId="preview"
+                          agents={[]}
+                          seedOverride={cand}
+                          size="md"
+                          humanShape
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <Field className="max-w-xs">
+                <FieldLabel>{t("显示名称", "Display name")}</FieldLabel>
+                <Input
+                  value={nameDraft}
+                  placeholder={t("你 / You", "You")}
+                  onChange={(e) => setNameDraft(e.target.value)}
+                  onBlur={() => commitUserName(nameDraft)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.currentTarget.blur();
+                    }
+                  }}
+                />
+              </Field>
+            </CardContent>
+          </Card>
+
           <Card>
             <CardHeader>
               <CardTitle>{t("界面语言 / Language", "Language / 界面语言")}</CardTitle>

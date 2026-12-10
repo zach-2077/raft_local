@@ -62,6 +62,7 @@ const api: RaftLocalApi = {
 
   stopProc: (procId) => ipcRenderer.invoke("raftlocal:stopProc", procId),
   setPreferences: (patch) => ipcRenderer.invoke("raftlocal:setPreferences", patch),
+  pickUserAvatar: () => ipcRenderer.invoke("raftlocal:pickUserAvatar"),
 
   subscribe: (listener) => {
     const handler = (_ev: Electron.IpcRendererEvent, payload: WorkspacePushEvent) => {

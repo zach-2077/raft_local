@@ -63,6 +63,7 @@ import type { AgentProfile, ChatMessage, LiveAgentStream } from "@shared/models"
 import { ActorAvatar } from "./ActorAvatar";
 import { MarkdownView } from "./MarkdownView";
 import { useI18n } from "../i18n";
+import { useWorkspaceStore } from "../store/workspace";
 
 function formatTime(ts: number): string {
   return new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -112,6 +113,8 @@ export function MessageStream({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingBody, setEditingBody] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
+  const userName = useWorkspaceStore((s) => s.preferences.userName);
+  const setDestination = useWorkspaceStore((s) => s.setDestination);
   const { isZh, t } = useI18n();
 
   if (messages.length === 0 && liveStreams.length === 0) {
@@ -170,7 +173,8 @@ export function MessageStream({
         const agent = isMe
           ? null
           : agents.find((a) => a.id === msg.authorId || a.handle === msg.authorId);
-        const senderName = isMe ? t("你", "You") : (agent?.name ?? msg.authorId);
+        const meLabel = userName.trim() || t("你", "You");
+        const senderName = isMe ? meLabel : (agent?.name ?? msg.authorId);
         const isEditing = editingId === msg.id;
 
         const imageAttachments = (msg.attachments ?? []).filter((a) => a.isImage);
@@ -191,7 +195,11 @@ export function MessageStream({
                     type="button"
                     className="cursor-pointer"
                     onClick={() => {
-                      if (agent && onOpenAgent) onOpenAgent(agent.id);
+                      if (isMe) {
+                        setDestination("settings");
+                      } else if (agent && onOpenAgent) {
+                        onOpenAgent(agent.id);
+                      }
                     }}
                   >
                     <ActorAvatar
@@ -209,7 +217,11 @@ export function MessageStream({
                   <MessageItemSenderGroup className="items-center">
                     <MessageItemSenderButton
                       onClick={() => {
-                        if (agent && onOpenAgent) onOpenAgent(agent.id);
+                        if (isMe) {
+                          setDestination("settings");
+                        } else if (agent && onOpenAgent) {
+                          onOpenAgent(agent.id);
+                        }
                       }}
                     >
                       {senderName}

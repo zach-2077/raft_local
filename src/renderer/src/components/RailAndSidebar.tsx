@@ -99,6 +99,16 @@ export function WorkspaceTopBar() {
             {t(`${String(workingCount)} 运行中`, `${String(workingCount)} working`)}
           </Badge>
         ) : null}
+        <button
+          type="button"
+          data-testid="topbar-user-avatar"
+          className="app-no-drag flex cursor-pointer items-center rounded-full p-0.5 transition-opacity hover:opacity-85"
+          title={t("个人资料与头像设置", "Your profile & avatar settings")}
+          aria-label={t("个人资料与头像设置", "Your profile & avatar settings")}
+          onClick={() => setDestination("settings")}
+        >
+          <ActorAvatar actorId="me" agents={agents} size="xs" />
+        </button>
       </WebTopBarEnd>
     </WebTopBarRoot>
   );

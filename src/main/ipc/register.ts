@@ -1,7 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { usageOf, type RawEvent } from "@botiverse/oar";
 import { app, BrowserWindow, dialog, ipcMain, Notification, shell } from "electron";
 import type {
   CommentArtifactInput,
@@ -35,6 +34,9 @@ const DEFAULT_PREFERENCES: WorkspacePreferences = {
   desktopNotifications: true,
   language: "zh",
   replyInThread: true,
+  userName: "",
+  userAvatarSeed: null,
+  userAvatarImageUrl: null,
 };
 
 export function loadPreferences(preferencesPath: string): WorkspacePreferences {
@@ -51,6 +53,18 @@ export function loadPreferences(preferencesPath: string): WorkspacePreferences {
         typeof parsed.replyInThread === "boolean"
           ? parsed.replyInThread
           : DEFAULT_PREFERENCES.replyInThread,
+      userName:
+        typeof parsed.userName === "string"
+          ? parsed.userName.slice(0, 48)
+          : DEFAULT_PREFERENCES.userName,
+      userAvatarSeed:
+        typeof parsed.userAvatarSeed === "string" && parsed.userAvatarSeed.trim()
+          ? parsed.userAvatarSeed.trim()
+          : null,
+      userAvatarImageUrl:
+        typeof parsed.userAvatarImageUrl === "string" && parsed.userAvatarImageUrl.trim()
+          ? parsed.userAvatarImageUrl.trim()
+          : null,
     };
   } catch {
     return { ...DEFAULT_PREFERENCES };
@@ -288,39 +302,7 @@ export function registerIpcHandlers(deps: {
 
   ipcMain.handle("raftlocal:inspectAgent", (_ev, agentId: string): AgentInspectInfo => {
     const agent = deps.store.getAgent(agentId);
-    const rawRecords = deps.jsonl.readRawRecords(agentId, 800) as RawEvent[];
-    let inputTokens = 0;
-    let outputTokens = 0;
-    let reasoningTokens = 0;
-    let cacheReadTokens = 0;
-    let cacheWriteTokens = 0;
-    let reportedModel: string | null = null;
-
-    if (rawRecords.length > 0) {
-      try {
-        const folded = usageOf(rawRecords).value;
-        const tot = folded.withChildren ?? folded.total;
-        if (tot) {
-          inputTokens = tot.input ?? 0;
-          outputTokens = tot.output ?? 0;
-          reasoningTokens = tot.reasoning ?? 0;
-          cacheReadTokens = tot.cacheRead ?? 0;
-          cacheWriteTokens = tot.cacheWrite ?? 0;
-        }
-      } catch {
-        // Ignore usage fold error on mixed session streams
-      }
-      for (let i = rawRecords.length - 1; i >= 0; i--) {
-        const rec = rawRecords[i];
-        if (rec && rec.kind === "frame") {
-          const modelEv = rec.body.events.find((e) => e.kind === "model");
-          if (modelEv && "model" in modelEv && modelEv.model) {
-            reportedModel = String(modelEv.model);
-            break;
-          }
-        }
-      }
-    }
+    const usage = deps.jsonl.summarizeAgentUsage(agentId);
 
     const workspaceEntries: AgentInspectInfo["workspaceEntries"] = [];
     if (agent && existsSync(agent.cwd)) {
@@ -350,14 +332,7 @@ export function registerIpcHandlers(deps: {
     }
 
     return {
-      usage: {
-        inputTokens,
-        outputTokens,
-        reasoningTokens,
-        cacheReadTokens,
-        cacheWriteTokens,
-        reportedModel,
-      },
+      usage,
       workspaceEntries,
       channelSessions: deps.store.listAgentChannelSessions(agentId),
     };
@@ -601,11 +576,57 @@ export function registerIpcHandlers(deps: {
         ...(typeof patch.replyInThread === "boolean"
           ? { replyInThread: patch.replyInThread }
           : {}),
+        ...(typeof patch.userName === "string"
+          ? { userName: patch.userName.slice(0, 48) }
+          : {}),
+        ...("userAvatarSeed" in patch
+          ? {
+              userAvatarSeed:
+                typeof patch.userAvatarSeed === "string" && patch.userAvatarSeed.trim()
+                  ? patch.userAvatarSeed.trim()
+                  : null,
+            }
+          : {}),
+        ...("userAvatarImageUrl" in patch
+          ? {
+              userAvatarImageUrl:
+                typeof patch.userAvatarImageUrl === "string" &&
+                patch.userAvatarImageUrl.trim()
+                  ? patch.userAvatarImageUrl.trim()
+                  : null,
+            }
+          : {}),
       });
       await broadcastSnapshot();
       return preferences;
     },
   );
+
+  ipcMain.handle("raftlocal:pickUserAvatar", async (ev) => {
+    const win = BrowserWindow.fromWebContents(ev.sender);
+    const opts: Electron.OpenDialogOptions = {
+      properties: ["openFile"],
+      filters: [
+        {
+          name: "Images",
+          extensions: ["png", "jpg", "jpeg", "webp", "gif", "svg", "avif"],
+        },
+      ],
+    };
+    const res = win
+      ? await dialog.showOpenDialog(win, opts)
+      : await dialog.showOpenDialog(opts);
+    if (res.canceled || res.filePaths.length === 0 || !res.filePaths[0]) {
+      return null;
+    }
+    const saved = deps.store.saveAttachmentFromPath(res.filePaths[0]);
+    preferences = savePreferences(deps.preferencesPath, {
+      ...preferences,
+      userAvatarImageUrl: saved.mediaUrl,
+    });
+    await broadcastSnapshot();
+    return saved.mediaUrl;
+  });
 
   return { getPreferences: () => preferences, broadcastSnapshot, notifyBackgroundEvent };
 }
