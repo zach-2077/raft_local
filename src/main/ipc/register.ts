@@ -246,17 +246,25 @@ export function registerIpcHandlers(deps: {
     return deps.store.getAgent(updated.id)!;
   });
 
-  ipcMain.handle("raftlocal:stopAgent", async (_ev, agentId: string) => {
-    await deps.host.stopAgent(agentId);
-    deps.procManager.stopAllForAgent(agentId);
-    await broadcastSnapshot();
-  });
+  ipcMain.handle(
+    "raftlocal:stopAgent",
+    async (_ev, agentId: string, channelId?: string) => {
+      await deps.host.stopAgent(agentId, channelId);
+      if (!channelId) {
+        deps.procManager.stopAllForAgent(agentId);
+      }
+      await broadcastSnapshot();
+    },
+  );
 
-  ipcMain.handle("raftlocal:resetAgentSession", async (_ev, agentId: string) => {
-    await deps.host.resetSession(agentId);
-    await broadcastSnapshot();
-    return deps.store.getAgent(agentId)!;
-  });
+  ipcMain.handle(
+    "raftlocal:resetAgentSession",
+    async (_ev, agentId: string, channelId?: string) => {
+      await deps.host.resetSession(agentId, channelId);
+      await broadcastSnapshot();
+      return deps.store.getAgent(agentId)!;
+    },
+  );
 
   const removeAgentFull = async (agentId: string) => {
     await deps.host.removeAgent(agentId);
@@ -351,6 +359,7 @@ export function registerIpcHandlers(deps: {
         reportedModel,
       },
       workspaceEntries,
+      channelSessions: deps.store.listAgentChannelSessions(agentId),
     };
   });
 

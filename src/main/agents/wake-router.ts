@@ -319,18 +319,19 @@ export class WakeRouter {
   }
 
   #enqueue(job: WakeJob): void {
-    const prev = this.#agentQueues.get(job.agentId) ?? Promise.resolve();
+    const queueKey = `${job.agentId}::${job.channelId}`;
+    const prev = this.#agentQueues.get(queueKey) ?? Promise.resolve();
     const next = prev
       .catch(() => {})
       .then(async () => {
         await this.#executeWake(job);
       })
       .finally(() => {
-        if (this.#agentQueues.get(job.agentId) === next) {
-          this.#agentQueues.delete(job.agentId);
+        if (this.#agentQueues.get(queueKey) === next) {
+          this.#agentQueues.delete(queueKey);
         }
       });
-    this.#agentQueues.set(job.agentId, next);
+    this.#agentQueues.set(queueKey, next);
   }
 
   async #executeWake(job: WakeJob): Promise<void> {
@@ -348,6 +349,7 @@ export class WakeRouter {
     const turnId = `turn_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
     const bridgeFilePath = this.#runner.writeAgentBridgeFile({
       agentId: agent.id,
+      channelId: channel.id,
       turnId,
       bridgeUrl: this.#bridgeUrl,
       bridgeToken: this.#bridgeToken,
@@ -403,6 +405,7 @@ export class WakeRouter {
     try {
       const result = await this.#runner.runTurn({
         agent,
+        channelId: channel.id,
         prompt,
         ...(images.length > 0 ? { images } : {}),
         turnId,

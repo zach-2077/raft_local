@@ -280,6 +280,14 @@ export interface WorkspacePreferences {
   replyInThread: boolean;
 }
 
+export interface AgentChannelSessionBinding {
+  channelId: string;
+  channelSlug: string;
+  channelKind: ChannelKind;
+  nativeSessionId: string;
+  updatedAt: number;
+}
+
 export interface AgentInspectInfo {
   usage: {
     inputTokens: number;
@@ -295,6 +303,7 @@ export interface AgentInspectInfo {
     sizeBytes: number;
     updatedAt: number;
   }>;
+  channelSessions: AgentChannelSessionBinding[];
 }
 
 export interface WorkspaceSnapshot {

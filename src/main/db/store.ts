@@ -16,6 +16,7 @@ import type {
 import type {
   ActivityFeedEntry,
   ActorId,
+  AgentChannelSessionBinding,
   AgentProfile,
   AgentRunStatus,
   ArtifactComment,
@@ -24,6 +25,7 @@ import type {
   ArtifactKind,
   ArtifactVersionInfo,
   ChannelInfo,
+  ChannelKind,
   ChatMessage,
   MessageActionCardData,
   MessageAttachmentItem,
@@ -198,6 +200,7 @@ export class WorkspaceStore {
       mkdirSync(resolvedCwd.cwd, { recursive: true });
     }
     const now = Date.now();
+    const avatarSeed = input.avatarSeed?.trim() || handle;
     this.#tx(() => {
       this.#db
         .prepare(
@@ -210,7 +213,7 @@ export class WorkspaceStore {
           id,
           handle,
           input.name.trim() || handle,
-          handle,
+          avatarSeed,
           (input.description ?? "").trim(),
           input.runtimeId,
           input.modelId?.trim() || null,
@@ -266,6 +269,12 @@ export class WorkspaceStore {
     const resetBinding =
       nextRuntimeId !== current.runtimeId || nextCwd !== current.cwd;
     const nextNativeSession = resetBinding ? null : current.nativeSessionId;
+    const nextAvatarSeed =
+      input.avatarSeed !== undefined
+        ? input.avatarSeed.trim() || nextHandle
+        : current.avatarSeed === current.handle
+          ? nextHandle
+          : current.avatarSeed;
 
     this.#tx(() => {
       this.#db
@@ -287,7 +296,7 @@ export class WorkspaceStore {
         .run(
           nextHandle,
           nextName,
-          nextHandle,
+          nextAvatarSeed,
           input.description !== undefined ? input.description.trim() : current.description,
           nextRuntimeId,
           input.modelId !== undefined ? (input.modelId?.trim() || null) : current.modelId,
@@ -300,6 +309,12 @@ export class WorkspaceStore {
           nextNativeSession,
           current.id,
         );
+
+      if (resetBinding) {
+        this.#db
+          .prepare("DELETE FROM agent_channel_sessions WHERE agent_id = ?")
+          .run(current.id);
+      }
 
       this.#db
         .prepare(
@@ -340,6 +355,78 @@ export class WorkspaceStore {
         current.id,
       );
     return this.getAgent(current.id)!;
+  }
+
+  getAgentChannelSessionId(agentId: string, channelId: string): string | null {
+    const row = this.#db
+      .prepare(
+        "SELECT native_session_id FROM agent_channel_sessions WHERE agent_id = ? AND channel_id = ? LIMIT 1",
+      )
+      .get(agentId, channelId) as { native_session_id?: string } | undefined;
+    return row?.native_session_id ?? null;
+  }
+
+  setAgentChannelSessionId(
+    agentId: string,
+    channelId: string,
+    nativeSessionId: string | null,
+  ): void {
+    if (!nativeSessionId) {
+      this.#db
+        .prepare(
+          "DELETE FROM agent_channel_sessions WHERE agent_id = ? AND channel_id = ?",
+        )
+        .run(agentId, channelId);
+      return;
+    }
+    this.#db
+      .prepare(
+        `INSERT INTO agent_channel_sessions (agent_id, channel_id, native_session_id, updated_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(agent_id, channel_id) DO UPDATE SET
+           native_session_id = excluded.native_session_id,
+           updated_at = excluded.updated_at`,
+      )
+      .run(agentId, channelId, nativeSessionId, Date.now());
+  }
+
+  listAgentChannelSessions(agentId: string): AgentChannelSessionBinding[] {
+    const rows = this.#db
+      .prepare(
+        `SELECT s.channel_id, c.slug, c.kind, s.native_session_id, s.updated_at
+         FROM agent_channel_sessions s
+         JOIN channels c ON c.id = s.channel_id
+         WHERE s.agent_id = ?
+         ORDER BY s.updated_at DESC`,
+      )
+      .all(agentId) as Array<{
+      channel_id: string;
+      slug: string;
+      kind: ChannelKind;
+      native_session_id: string;
+      updated_at: number;
+    }>;
+    return rows.map((r) => ({
+      channelId: String(r.channel_id),
+      channelSlug: String(r.slug),
+      channelKind: r.kind,
+      nativeSessionId: String(r.native_session_id),
+      updatedAt: Number(r.updated_at),
+    }));
+  }
+
+  clearAgentChannelSessions(agentId: string, channelId?: string): void {
+    if (channelId) {
+      this.#db
+        .prepare(
+          "DELETE FROM agent_channel_sessions WHERE agent_id = ? AND channel_id = ?",
+        )
+        .run(agentId, channelId);
+    } else {
+      this.#db
+        .prepare("DELETE FROM agent_channel_sessions WHERE agent_id = ?")
+        .run(agentId);
+    }
   }
 
   deleteAgent(agentId: string): void {

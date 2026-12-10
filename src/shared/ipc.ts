@@ -23,6 +23,7 @@ import type {
 export interface CreateAgentInput {
   handle: string;
   name: string;
+  avatarSeed?: string;
   description?: string;
   runtimeId: string;
   modelId?: string | null;
@@ -36,6 +37,7 @@ export interface UpdateAgentInput {
   id: string;
   handle?: string;
   name?: string;
+  avatarSeed?: string;
   description?: string;
   runtimeId?: string;
   modelId?: string | null;
@@ -146,8 +148,8 @@ export interface RaftLocalApi {
 
   createAgent(input: CreateAgentInput): Promise<AgentProfile>;
   updateAgent(input: UpdateAgentInput): Promise<AgentProfile>;
-  stopAgent(agentId: string): Promise<void>;
-  resetAgentSession(agentId: string): Promise<AgentProfile>;
+  stopAgent(agentId: string, channelId?: string): Promise<void>;
+  resetAgentSession(agentId: string, channelId?: string): Promise<AgentProfile>;
   deleteAgent(agentId: string): Promise<void>;
   archiveAgent(agentId: string): Promise<void>;
   getAgentSteps(agentId: string): Promise<AgentActivityStep[]>;

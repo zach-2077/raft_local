@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   antigravityRuntime,
@@ -44,6 +44,7 @@ export interface TurnStreamDelta {
 
 export interface TurnRunRequest {
   agent: AgentProfile;
+  channelId?: string;
   prompt: string;
   images?: Array<{ path: string; mediaType?: string }>;
   turnId: string;
@@ -65,15 +66,16 @@ export interface AgentTurnRunner {
   listModels(runtimeId: string, cwd?: string): Promise<RuntimeModelCatalog>;
   writeAgentBridgeFile(params: {
     agentId: string;
+    channelId?: string;
     turnId: string | null;
     bridgeUrl: string;
     bridgeToken: string;
   }): string;
   runTurn(req: TurnRunRequest): Promise<TurnRunResult>;
-  stopAgent(agentId: string): Promise<void>;
+  stopAgent(agentId: string, channelId?: string): Promise<void>;
   reconfigureAgent(agentId: string): Promise<void>;
   removeAgent(agentId: string): Promise<void>;
-  resetSession(agentId: string): Promise<void>;
+  resetSession(agentId: string, channelId?: string): Promise<void>;
   disposeAll(): Promise<void>;
 }
 
@@ -83,6 +85,9 @@ export interface AgentHostCallbacks {
 }
 
 interface LiveSession {
+  key: string;
+  agentId: string;
+  channelId: string | null;
   session: Session;
   runtimeId: string;
   modelId: string | null;
@@ -118,6 +123,7 @@ export class OarAgentHost implements AgentTurnRunner {
   readonly #callbacks: AgentHostCallbacks;
   readonly #registry: RuntimeRegistry;
   readonly #live = new Map<string, LiveSession>();
+  readonly #activeTurnsByAgent = new Map<string, number>();
   #closing = false;
 
   constructor(params: {
@@ -293,13 +299,32 @@ export class OarAgentHost implements AgentTurnRunner {
     }
   }
 
+  #sessionKey(agentId: string, channelId?: string | null): string {
+    return channelId ? `${agentId}::${channelId}` : agentId;
+  }
+
+  #liveEntriesForAgent(agentId: string): LiveSession[] {
+    const out: LiveSession[] = [];
+    const prefix = `${agentId}::`;
+    for (const [key, live] of this.#live.entries()) {
+      if (key === agentId || key.startsWith(prefix)) {
+        out.push(live);
+      }
+    }
+    return out;
+  }
+
   writeAgentBridgeFile(params: {
     agentId: string;
+    channelId?: string;
     turnId: string | null;
     bridgeUrl: string;
     bridgeToken: string;
   }): string {
-    const bridgePath = join(this.#sessionsDir, `${params.agentId}.bridge.json`);
+    const fileName = params.channelId
+      ? `${params.agentId}__${params.channelId}.bridge.json`
+      : `${params.agentId}.bridge.json`;
+    const bridgePath = join(this.#sessionsDir, fileName);
     writeFileSync(
       bridgePath,
       JSON.stringify(
@@ -307,6 +332,7 @@ export class OarAgentHost implements AgentTurnRunner {
           url: params.bridgeUrl,
           token: params.bridgeToken,
           agentId: params.agentId,
+          channelId: params.channelId ?? null,
           turnId: params.turnId,
         },
         null,
@@ -324,20 +350,26 @@ export class OarAgentHost implements AgentTurnRunner {
 
     const bridgePath = this.writeAgentBridgeFile({
       agentId: req.agent.id,
+      ...(req.channelId ? { channelId: req.channelId } : {}),
       turnId: req.turnId,
       bridgeUrl: req.bridgeUrl,
       bridgeToken: req.bridgeToken,
     });
 
+    this.#activeTurnsByAgent.set(
+      req.agent.id,
+      (this.#activeTurnsByAgent.get(req.agent.id) ?? 0) + 1,
+    );
     this.#updateStatus(req.agent.id, "working", null);
     this.#recordStep({
       agentId: req.agent.id,
       kind: "turn_start",
       title: "Turn started",
-      detail: `turn=${req.turnId.slice(0, 8)} runtime=${req.agent.runtimeId}`,
+      detail: `turn=${req.turnId.slice(0, 8)}${req.channelId ? ` channel=${req.channelId}` : ""} runtime=${req.agent.runtimeId}`,
     });
 
     let attachedLive: LiveSession | null = null;
+    let turnError: string | null = null;
     try {
       const live = await this.#ensureSession(req, bridgePath);
       attachedLive = live;
@@ -355,7 +387,7 @@ export class OarAgentHost implements AgentTurnRunner {
 
       if (run.kind === "rejected") {
         const msg = `Prompt rejected (${run.code}): ${run.reason}`;
-        this.#updateStatus(req.agent.id, "error", msg);
+        turnError = msg;
         this.#recordStep({
           agentId: req.agent.id,
           kind: "error",
@@ -366,7 +398,6 @@ export class OarAgentHost implements AgentTurnRunner {
       }
 
       if (run.kind === "interrupted") {
-        this.#updateStatus(req.agent.id, "idle", null);
         this.#recordStep({
           agentId: req.agent.id,
           kind: "turn_end",
@@ -377,7 +408,6 @@ export class OarAgentHost implements AgentTurnRunner {
       }
 
       if (run.kind === "handled") {
-        this.#updateStatus(req.agent.id, "idle", null);
         return { text: "", aborted: false, error: null };
       }
 
@@ -388,7 +418,7 @@ export class OarAgentHost implements AgentTurnRunner {
           "message" in run.outcome && run.outcome.message
             ? String(run.outcome.message)
             : "Turn failed";
-        this.#updateStatus(req.agent.id, "error", errText);
+        turnError = errText;
         this.#recordStep({
           agentId: req.agent.id,
           kind: "error",
@@ -398,7 +428,6 @@ export class OarAgentHost implements AgentTurnRunner {
         return { text: run.text, aborted: false, error: errText };
       }
 
-      this.#updateStatus(req.agent.id, "idle", null);
       this.#recordStep({
         agentId: req.agent.id,
         kind: "turn_end",
@@ -408,7 +437,7 @@ export class OarAgentHost implements AgentTurnRunner {
       return { text: run.text, aborted: isAborted, error: null };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      this.#updateStatus(req.agent.id, "error", msg);
+      turnError = msg;
       this.#recordStep({
         agentId: req.agent.id,
         kind: "error",
@@ -420,9 +449,22 @@ export class OarAgentHost implements AgentTurnRunner {
       if (attachedLive) {
         attachedLive.activeTurnListener = undefined;
       }
+      const rem = Math.max(0, (this.#activeTurnsByAgent.get(req.agent.id) ?? 1) - 1);
+      if (rem === 0) {
+        this.#activeTurnsByAgent.delete(req.agent.id);
+        if (turnError) {
+          this.#updateStatus(req.agent.id, "error", turnError);
+        } else {
+          this.#updateStatus(req.agent.id, "idle", null);
+        }
+      } else {
+        this.#activeTurnsByAgent.set(req.agent.id, rem);
+        this.#updateStatus(req.agent.id, "working", null);
+      }
       // Clear turnId after completion while keeping agent CLI access valid
       this.writeAgentBridgeFile({
         agentId: req.agent.id,
+        ...(req.channelId ? { channelId: req.channelId } : {}),
         turnId: null,
         bridgeUrl: req.bridgeUrl,
         bridgeToken: req.bridgeToken,
@@ -430,29 +472,38 @@ export class OarAgentHost implements AgentTurnRunner {
     }
   }
 
-  async stopAgent(agentId: string): Promise<void> {
-    const live = this.#live.get(agentId);
-    if (live) {
+  async stopAgent(agentId: string, channelId?: string): Promise<void> {
+    const targets = channelId
+      ? [this.#live.get(this.#sessionKey(agentId, channelId))].filter(
+          (x): x is LiveSession => Boolean(x),
+        )
+      : this.#liveEntriesForAgent(agentId);
+
+    for (const live of targets) {
       try {
         await live.session.abort();
       } catch {
         // Ignore abort race
       }
-      await this.#disposeLive(agentId, live);
+      await this.#disposeLive(live);
     }
-    this.#updateStatus(agentId, "stopped", null);
+
+    if (!channelId || (this.#activeTurnsByAgent.get(agentId) ?? 0) === 0) {
+      this.#activeTurnsByAgent.delete(agentId);
+      this.#updateStatus(agentId, "stopped", null);
+    }
   }
 
   async reconfigureAgent(agentId: string): Promise<void> {
-    const live = this.#live.get(agentId);
-    if (live) {
+    for (const live of this.#liveEntriesForAgent(agentId)) {
       try {
         await live.session.abort();
       } catch {
         // Ignore abort race
       }
-      await this.#disposeLive(agentId, live);
+      await this.#disposeLive(live);
     }
+    this.#activeTurnsByAgent.delete(agentId);
     const existing = this.#store.getAgent(agentId);
     if (existing) {
       const updated = this.#store.setAgentRuntimeState(agentId, {
@@ -464,23 +515,49 @@ export class OarAgentHost implements AgentTurnRunner {
   }
 
   async removeAgent(agentId: string): Promise<void> {
-    const live = this.#live.get(agentId);
-    if (live) {
+    for (const live of this.#liveEntriesForAgent(agentId)) {
       try {
         await live.session.abort();
       } catch {
         // Ignore abort race
       }
-      await this.#disposeLive(agentId, live);
+      await this.#disposeLive(live);
     }
+    this.#activeTurnsByAgent.delete(agentId);
     rmSync(join(this.#sessionsDir, `${agentId}.bridge.json`), { force: true });
+    if (existsSync(this.#sessionsDir)) {
+      for (const f of readdirSync(this.#sessionsDir)) {
+        if (f.startsWith(`${agentId}__`) && f.endsWith(".bridge.json")) {
+          rmSync(join(this.#sessionsDir, f), { force: true });
+        }
+      }
+    }
   }
 
-  async resetSession(agentId: string): Promise<void> {
-    const live = this.#live.get(agentId);
-    if (live) {
-      await this.#disposeLive(agentId, live);
+  async resetSession(agentId: string, channelId?: string): Promise<void> {
+    if (channelId) {
+      const live = this.#live.get(this.#sessionKey(agentId, channelId));
+      if (live) {
+        await this.#disposeLive(live);
+      }
+      this.#store.clearAgentChannelSessions(agentId, channelId);
+      const updated = this.#store.getAgent(agentId);
+      if (updated) {
+        this.#callbacks.onAgentUpdated(updated);
+      }
+      this.#recordStep({
+        agentId,
+        kind: "turn_end",
+        title: "Channel session reset",
+        detail: `Cleared session binding for channel=${channelId}`,
+      });
+      return;
     }
+
+    for (const live of this.#liveEntriesForAgent(agentId)) {
+      await this.#disposeLive(live);
+    }
+    this.#store.clearAgentChannelSessions(agentId);
     const updated = this.#store.setAgentRuntimeState(agentId, {
       nativeSessionId: null,
       status: "idle",
@@ -491,20 +568,22 @@ export class OarAgentHost implements AgentTurnRunner {
       agentId,
       kind: "turn_end",
       title: "Session reset",
-      detail: "Cleared native runtime session binding",
+      detail: "Cleared all channel runtime session bindings",
     });
   }
 
   async disposeAll(): Promise<void> {
     this.#closing = true;
     await Promise.allSettled(
-      [...this.#live.entries()].map(([agentId, live]) => this.#disposeLive(agentId, live)),
+      [...this.#live.values()].map((live) => this.#disposeLive(live)),
     );
   }
 
   async #ensureSession(req: TurnRunRequest, bridgePath: string): Promise<LiveSession> {
     const freshAgent = this.#store.getAgent(req.agent.id) ?? req.agent;
-    const existing = this.#live.get(freshAgent.id);
+    const channelId = req.channelId ?? null;
+    const sessionKey = this.#sessionKey(freshAgent.id, channelId);
+    const existing = this.#live.get(sessionKey);
     if (
       existing &&
       existing.runtimeId === freshAgent.runtimeId &&
@@ -516,7 +595,7 @@ export class OarAgentHost implements AgentTurnRunner {
       return existing;
     }
     if (existing) {
-      await this.#disposeLive(freshAgent.id, existing);
+      await this.#disposeLive(existing);
     }
 
     const runtime = this.#registry.require(freshAgent.runtimeId);
@@ -528,6 +607,10 @@ export class OarAgentHost implements AgentTurnRunner {
     if (!existsSync(freshAgent.cwd) && freshAgent.cwd.includes("/.raft_local/")) {
       mkdirSync(freshAgent.cwd, { recursive: true });
     }
+    const channelObj = channelId ? this.#store.getChannel(channelId) : null;
+    const sessionLabel = channelObj
+      ? `RaftLocal @${freshAgent.handle} (${channelObj.kind === "dm" ? "DM" : `#${channelObj.slug}`})`
+      : `RaftLocal @${freshAgent.handle}`;
     const baseOpts: SessionOptions = {
       cwd: freshAgent.cwd,
       ...(freshAgent.modelId && freshAgent.modelId !== "default"
@@ -547,7 +630,7 @@ export class OarAgentHost implements AgentTurnRunner {
               : {}),
           }
         : {}),
-      ...(!refused.name ? { name: `RaftLocal @${freshAgent.handle}` } : {}),
+      ...(!refused.name ? { name: sessionLabel } : {}),
       ...(!refused.env
         ? {
             env: {
@@ -564,12 +647,16 @@ export class OarAgentHost implements AgentTurnRunner {
         : {}),
     };
 
+    const resumeId = channelId
+      ? this.#store.getAgentChannelSessionId(freshAgent.id, channelId)
+      : freshAgent.nativeSessionId;
+
     let session: Session;
-    if (freshAgent.nativeSessionId) {
+    if (resumeId) {
       try {
         session = await runtime.session(installation, {
           ...baseOpts,
-          resume: freshAgent.nativeSessionId,
+          resume: resumeId,
         });
       } catch {
         // Native session missing or cwd changed: start fresh cleanly
@@ -579,6 +666,9 @@ export class OarAgentHost implements AgentTurnRunner {
       session = await runtime.session(installation, baseOpts);
     }
 
+    if (channelId) {
+      this.#store.setAgentChannelSessionId(freshAgent.id, channelId, session.id);
+    }
     const updated = this.#store.setAgentRuntimeState(freshAgent.id, {
       nativeSessionId: session.id,
       status: "working",
@@ -586,7 +676,7 @@ export class OarAgentHost implements AgentTurnRunner {
     });
     this.#callbacks.onAgentUpdated(updated);
 
-    const live = this.#attachSession(freshAgent, session);
+    const live = this.#attachSession(freshAgent, channelId, sessionKey, session);
     return live;
   }
 
@@ -603,15 +693,20 @@ export class OarAgentHost implements AgentTurnRunner {
     return snap;
   }
 
-  #attachSession(agent: AgentProfile, session: Session): LiveSession {
+  #attachSession(
+    agent: AgentProfile,
+    channelId: string | null,
+    sessionKey: string,
+    session: Session,
+  ): LiveSession {
     const agentId = agent.id;
     const runtimeId = agent.runtimeId;
     const unsubscribeRaw = session.rawEvents((record) => {
       this.#jsonl.appendRawEvent(agentId, record);
       if (record.kind === "response" && record.body.kind === "exited") {
-        const current = this.#live.get(agentId);
+        const current = this.#live.get(sessionKey);
         if (current?.session === session) {
-          this.#releaseLive(agentId, current);
+          this.#releaseLive(current);
         }
       }
     });
@@ -695,10 +790,16 @@ export class OarAgentHost implements AgentTurnRunner {
             : simple === "error"
               ? "error"
               : "idle";
+      if (mapped === "idle" && (this.#activeTurnsByAgent.get(agentId) ?? 0) > 0) {
+        return;
+      }
       this.#updateStatus(agentId, mapped, null);
     });
 
     const live: LiveSession = {
+      key: sessionKey,
+      agentId,
+      channelId,
       session,
       runtimeId,
       modelId: agent.modelId,
@@ -710,12 +811,12 @@ export class OarAgentHost implements AgentTurnRunner {
       unsubscribeRaw,
     };
     liveRef = live;
-    this.#live.set(agentId, live);
+    this.#live.set(sessionKey, live);
     return live;
   }
 
-  async #disposeLive(agentId: string, live: LiveSession): Promise<void> {
-    this.#releaseLive(agentId, live);
+  async #disposeLive(live: LiveSession): Promise<void> {
+    this.#releaseLive(live);
     try {
       await live.session.dispose();
     } catch {
@@ -723,9 +824,9 @@ export class OarAgentHost implements AgentTurnRunner {
     }
   }
 
-  #releaseLive(agentId: string, live: LiveSession): void {
-    if (this.#live.get(agentId) === live) {
-      this.#live.delete(agentId);
+  #releaseLive(live: LiveSession): void {
+    if (this.#live.get(live.key) === live) {
+      this.#live.delete(live.key);
     }
     live.observer.dispose();
     live.unsubscribeEvents();

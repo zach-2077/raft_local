@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 export function applyMigrations(db: DatabaseSync): void {
   db.exec(`
@@ -156,6 +156,14 @@ export function applyMigrations(db: DatabaseSync): void {
           created_at INTEGER NOT NULL
         );
 
+        CREATE TABLE IF NOT EXISTS agent_channel_sessions (
+          agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+          channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+          native_session_id TEXT NOT NULL,
+          updated_at INTEGER NOT NULL,
+          PRIMARY KEY (agent_id, channel_id)
+        );
+
         PRAGMA user_version = ${SCHEMA_VERSION};
       `);
       db.exec("COMMIT");
@@ -196,6 +204,27 @@ export function applyMigrations(db: DatabaseSync): void {
         );
         ALTER TABLE messages ADD COLUMN attachments_json TEXT NOT NULL DEFAULT '[]';
         ALTER TABLE messages ADD COLUMN edited_at INTEGER;
+        PRAGMA user_version = 3;
+      `);
+      db.exec("COMMIT");
+      currentVersion = 3;
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  if (currentVersion === 3) {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS agent_channel_sessions (
+          agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+          channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+          native_session_id TEXT NOT NULL,
+          updated_at INTEGER NOT NULL,
+          PRIMARY KEY (agent_id, channel_id)
+        );
         PRAGMA user_version = ${SCHEMA_VERSION};
       `);
       db.exec("COMMIT");
