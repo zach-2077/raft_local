@@ -656,6 +656,7 @@ export function AgentsDestination() {
 export function SettingsDestination() {
   const dataDir = useWorkspaceStore((s) => s.dataDir);
   const procs = useWorkspaceStore((s) => s.procs);
+  const preferences = useWorkspaceStore((s) => s.preferences);
   const { mode, setMode } = useTheme();
 
   return (
@@ -687,6 +688,32 @@ export function SettingsDestination() {
                 </SegmentedControlItem>
                 <SegmentedControlItem value="system">
                   <SegmentedControlLabel>System</SegmentedControlLabel>
+                </SegmentedControlItem>
+              </SegmentedControl>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>macOS 系统通知与 Dock 未读角标</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-2.5 pt-2">
+              <TextSans size="small" variant="note">
+                当窗口处于后台时，本地 Agent 回复消息、发布产物或运行报错可弹出 macOS 原生通知（点击通知直达对应频道）；Dock 图标也会同步显示总未读数。
+              </TextSans>
+              <SegmentedControl
+                value={preferences.desktopNotifications ? "on" : "off"}
+                onValueChange={(v) => {
+                  void window.raftLocal.setPreferences({
+                    desktopNotifications: v === "on",
+                  });
+                }}
+              >
+                <SegmentedControlItem value="on">
+                  <SegmentedControlLabel>开启系统通知</SegmentedControlLabel>
+                </SegmentedControlItem>
+                <SegmentedControlItem value="off">
+                  <SegmentedControlLabel>关闭系统通知</SegmentedControlLabel>
                 </SegmentedControlItem>
               </SegmentedControl>
             </CardContent>

@@ -1,13 +1,16 @@
-import { useEffect } from "react";
+import { Component, useEffect, type ErrorInfo, type ReactNode } from "react";
 import {
   AppShellMainSlot,
   AppShellRailSlot,
   AppShellRoot,
   AppShellSidebarSlot,
+  Button,
   ResizableGroup,
   ResizableHandle,
   ResizablePanel,
   Spinner,
+  TextMono,
+  TextSans,
   useTheme,
 } from "@botiverse/raft-ui";
 import { PortholeProvider } from "@botiverse/porthole/react";
@@ -20,11 +23,15 @@ import {
   TasksDestination,
 } from "./components/Destinations";
 import {
+  ChannelMembersDialog,
   CreateAgentDialog,
+  CreateArtifactDialog,
   CreateChannelDialog,
   CreateTaskDialog,
   DeleteAgentDialog,
+  DeleteChannelDialog,
   EditAgentDialog,
+  EditChannelDialog,
   SearchDialog,
 } from "./components/Overlays";
 import {
@@ -35,10 +42,53 @@ import {
 import { RightSideColumn } from "./components/SideColumns";
 import { useWorkspaceStore } from "./store/workspace";
 
+class PanelErrorBoundary extends Component<
+  { onReset: () => void; children: ReactNode },
+  { error: Error | null }
+> {
+  override state: { error: Error | null } = { error: null };
+
+  static getDerivedStateFromError(error: Error): { error: Error } {
+    return { error };
+  }
+
+  override componentDidCatch(error: Error, info: ErrorInfo): void {
+    console.error("Side panel render error:", error, info);
+  }
+
+  override render(): ReactNode {
+    if (this.state.error) {
+      return (
+        <div className="flex h-full flex-col items-start justify-center gap-3 border-l border-line-seam bg-layer-canvas p-6">
+          <TextSans size="small" variant="danger">
+            面板渲染出错
+          </TextSans>
+          <TextMono size="meta" variant="note" className="break-all">
+            {this.state.error.message}
+          </TextMono>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              this.setState({ error: null });
+              this.props.onReset();
+            }}
+          >
+            关闭侧栏
+          </Button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export function App() {
   const ready = useWorkspaceStore((s) => s.ready);
   const destination = useWorkspaceStore((s) => s.destination);
   const rightColumn = useWorkspaceStore((s) => s.rightColumn);
+  const rightColumnExpanded = useWorkspaceStore((s) => s.rightColumnExpanded);
+  const setRightColumn = useWorkspaceStore((s) => s.setRightColumn);
   const init = useWorkspaceStore((s) => s.init);
   const setSearchOpen = useWorkspaceStore((s) => s.setSearchOpen);
   const { resolvedMode } = useTheme();
@@ -77,17 +127,26 @@ export function App() {
   const showAgentsRightColumn =
     destination === "agents" && rightColumn?.kind === "agent_profile";
 
+  const renderSidePanel = () => (
+    <PanelErrorBoundary onReset={() => setRightColumn(null)}>
+      <RightSideColumn />
+    </PanelErrorBoundary>
+  );
+
   const renderMainContent = () => {
     switch (destination) {
       case "chat":
+        if (showChatRightColumn && rightColumnExpanded) {
+          return renderSidePanel();
+        }
         return showChatRightColumn ? (
           <ResizableGroup orientation="horizontal" className="h-full w-full">
-            <ResizablePanel defaultSize={60} minSize={35}>
+            <ResizablePanel defaultSize="60%" minSize="32%">
               <ChannelView />
             </ResizablePanel>
             <ResizableHandle />
-            <ResizablePanel defaultSize={40} minSize={26}>
-              <RightSideColumn />
+            <ResizablePanel defaultSize="40%" minSize="26%">
+              {renderSidePanel()}
             </ResizablePanel>
           </ResizableGroup>
         ) : (
@@ -100,14 +159,17 @@ export function App() {
       case "artifacts":
         return <ArtifactsDestination />;
       case "agents":
+        if (showAgentsRightColumn && rightColumnExpanded) {
+          return renderSidePanel();
+        }
         return showAgentsRightColumn ? (
           <ResizableGroup orientation="horizontal" className="h-full w-full">
-            <ResizablePanel defaultSize={62} minSize={40}>
+            <ResizablePanel defaultSize="58%" minSize="36%">
               <AgentsDestination />
             </ResizablePanel>
             <ResizableHandle />
-            <ResizablePanel defaultSize={38} minSize={26}>
-              <RightSideColumn />
+            <ResizablePanel defaultSize="42%" minSize="26%">
+              {renderSidePanel()}
             </ResizablePanel>
           </ResizableGroup>
         ) : (
@@ -144,7 +206,11 @@ export function App() {
       <EditAgentDialog />
       <DeleteAgentDialog />
       <CreateChannelDialog />
+      <EditChannelDialog />
+      <DeleteChannelDialog />
+      <ChannelMembersDialog />
       <CreateTaskDialog />
+      <CreateArtifactDialog />
       <SearchDialog />
     </PortholeProvider>
   );

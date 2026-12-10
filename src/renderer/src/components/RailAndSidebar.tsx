@@ -208,6 +208,8 @@ export function ChatSidebar() {
   const workingByChannel = useWorkspaceStore((s) => s.workingByChannel);
   const selectChannel = useWorkspaceStore((s) => s.selectChannel);
   const setCreateChannelOpen = useWorkspaceStore((s) => s.setCreateChannelOpen);
+  const setEditingChannelId = useWorkspaceStore((s) => s.setEditingChannelId);
+  const setDeletingChannelId = useWorkspaceStore((s) => s.setDeletingChannelId);
   const setCreateAgentOpen = useWorkspaceStore((s) => s.setCreateAgentOpen);
   const setEditingAgentId = useWorkspaceStore((s) => s.setEditingAgentId);
   const setDeletingAgentId = useWorkspaceStore((s) => s.setDeletingAgentId);
@@ -251,30 +253,56 @@ export function ChatSidebar() {
             {publicChannels.map((ch) => {
               const active = ch.id === activeChannelId;
               const isWorking = (workingByChannel[ch.id]?.length ?? 0) > 0;
+              const isGeneral = ch.id === "ch_general" || ch.slug === "general";
               return (
-                <SidebarItem
-                  key={ch.id}
-                  active={active}
-                  onClick={() => {
-                    void selectChannel(ch.id);
-                  }}
-                >
-                  <SidebarItemChannelIcon>
-                    <Hash className="size-4" />
-                  </SidebarItemChannelIcon>
-                  <SidebarItemContent>
-                    <SidebarItemTitle>{ch.slug}</SidebarItemTitle>
-                  </SidebarItemContent>
-                  <SidebarItemAside className="flex items-center gap-1">
-                    {isWorking ? <Status presence="busy" size="xs" /> : null}
-                    {ch.mentionCount > 0 ? (
-                      <SidebarItemIndicator>@</SidebarItemIndicator>
+                <div key={ch.id} className="group relative flex items-center">
+                  <SidebarItem
+                    active={active}
+                    className={isGeneral ? "flex-1 pr-8" : "flex-1 pr-14"}
+                    onClick={() => {
+                      void selectChannel(ch.id);
+                    }}
+                  >
+                    <SidebarItemChannelIcon>
+                      <Hash className="size-4" />
+                    </SidebarItemChannelIcon>
+                    <SidebarItemContent>
+                      <SidebarItemTitle>{ch.slug}</SidebarItemTitle>
+                    </SidebarItemContent>
+                    <SidebarItemAside className="flex items-center gap-1 group-hover:opacity-0">
+                      {isWorking ? <Status presence="busy" size="xs" /> : null}
+                      {ch.mentionCount > 0 ? (
+                        <SidebarItemIndicator>@</SidebarItemIndicator>
+                      ) : null}
+                      {ch.unreadCount > 0 ? (
+                        <SidebarItemCount>{ch.unreadCount}</SidebarItemCount>
+                      ) : null}
+                    </SidebarItemAside>
+                  </SidebarItem>
+
+                  <div className="pointer-events-none absolute right-2 flex items-center gap-0.5 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100">
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      title={`编辑 #${ch.slug}`}
+                      aria-label={`编辑 #${ch.slug}`}
+                      onClick={() => setEditingChannelId(ch.id)}
+                    >
+                      <Pencil className="size-3.5" />
+                    </Button>
+                    {!isGeneral ? (
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        title={`删除 #${ch.slug}`}
+                        aria-label={`删除 #${ch.slug}`}
+                        onClick={() => setDeletingChannelId(ch.id)}
+                      >
+                        <Trash2 className="size-3.5" />
+                      </Button>
                     ) : null}
-                    {ch.unreadCount > 0 ? (
-                      <SidebarItemCount>{ch.unreadCount}</SidebarItemCount>
-                    ) : null}
-                  </SidebarItemAside>
-                </SidebarItem>
+                  </div>
+                </div>
               );
             })}
 

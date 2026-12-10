@@ -17,7 +17,16 @@ import {
   PanelTitle,
   PanelToggleAction,
 } from "@botiverse/raft-ui";
-import { Bot, FilePlus2, Hash, ListTodo, Pencil, Search, Settings2 } from "lucide-react";
+import {
+  Bot,
+  FilePlus2,
+  Hash,
+  ListTodo,
+  Pencil,
+  Search,
+  Settings2,
+  UserPlus,
+} from "lucide-react";
 import { ActorAvatar } from "./ActorAvatar";
 import { ChatComposer } from "./ChatComposer";
 import { MessageStream } from "./MessageStream";
@@ -29,6 +38,7 @@ export function ChannelView() {
   const agents = useWorkspaceStore((s) => s.agents);
   const messagesByChannel = useWorkspaceStore((s) => s.messagesByChannel);
   const workingByChannel = useWorkspaceStore((s) => s.workingByChannel);
+  const allLiveStreams = useWorkspaceStore((s) => s.liveStreams);
   const rightColumn = useWorkspaceStore((s) => s.rightColumn);
   const composerAsTask = useWorkspaceStore((s) => s.composerAsTask);
 
@@ -40,6 +50,10 @@ export function ChannelView() {
   const setSearchOpen = useWorkspaceStore((s) => s.setSearchOpen);
   const setCreateAgentOpen = useWorkspaceStore((s) => s.setCreateAgentOpen);
   const setEditingAgentId = useWorkspaceStore((s) => s.setEditingAgentId);
+  const setInviteChannelAgentsId = useWorkspaceStore(
+    (s) => s.setInviteChannelAgentsId,
+  );
+  const setCreateArtifactOpen = useWorkspaceStore((s) => s.setCreateArtifactOpen);
   const setComposerAsTask = useWorkspaceStore((s) => s.setComposerAsTask);
 
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
@@ -47,10 +61,18 @@ export function ChannelView() {
   const channel = channels.find((c) => c.id === activeChannelId) ?? null;
   const messages = activeChannelId ? (messagesByChannel[activeChannelId] ?? []) : [];
   const workingIds = activeChannelId ? (workingByChannel[activeChannelId] ?? []) : [];
+  const liveStreams = activeChannelId
+    ? allLiveStreams.filter(
+        (st) =>
+          st.channelId === activeChannelId &&
+          st.threadRootId === null &&
+          st.taskId === null,
+      )
+    : [];
 
   useEffect(() => {
     scrollEndRef.current?.scrollIntoView({ block: "end" });
-  }, [messages.length, activeChannelId]);
+  }, [messages.length, liveStreams.length, activeChannelId]);
 
   if (!channel) {
     return (
@@ -100,7 +122,13 @@ export function ChannelView() {
                   @{dmAgent.handle} · {dmAgent.runtimeId}
                 </Badge>
               ) : (
-                <Badge variant="default" appearance="soft">
+                <Badge
+                  variant="default"
+                  appearance="soft"
+                  className="cursor-pointer"
+                  title="点击邀请或移除此频道的本地 Agent"
+                  onClick={() => setInviteChannelAgentsId(channel.id)}
+                >
                   {Math.max(0, channel.memberIds.length - 1)} agents
                 </Badge>
               )}
@@ -120,6 +148,16 @@ export function ChannelView() {
             >
               <Bot className="mr-1 size-3.5" />
               添加 Agent
+            </Button>
+          ) : !dmAgent ? (
+            <Button
+              variant="outline"
+              size="xs"
+              title="邀请或移除此频道的本地 Agent"
+              onClick={() => setInviteChannelAgentsId(channel.id)}
+            >
+              <UserPlus className="mr-1 size-3.5" />
+              邀请 Agent
             </Button>
           ) : null}
 
@@ -145,19 +183,7 @@ export function ChannelView() {
           <PanelAction
             aria-label="新建产物"
             title="在当前频道新建 Markdown/HTML 产物"
-            onClick={() => {
-              void window.raftLocal
-                .publishArtifact({
-                  channelId: channel.id,
-                  title: "Untitled Note",
-                  kind: "markdown",
-                  contentText: "# 新协作文档\n\n在这里记录设计或交给 `@agent` 持续迭代。\n",
-                  note: "初始版本",
-                })
-                .then((art) => {
-                  void openArtifact(art.id);
-                });
-            }}
+            onClick={() => setCreateArtifactOpen(true)}
           >
             <FilePlus2 className="size-4" />
           </PanelAction>
@@ -210,6 +236,7 @@ export function ChannelView() {
             <MessageStream
               messages={messages}
               agents={agents}
+              liveStreams={liveStreams}
               onOpenThread={(msgId) => {
                 void openThread(msgId);
               }}
@@ -259,10 +286,11 @@ export function ChannelView() {
             onOpenAgent={(agentId) => {
               void openAgentProfile(agentId);
             }}
-            onSend={async (bodyMd, createTask) => {
+            onSend={async (bodyMd, createTask, attachments) => {
               await window.raftLocal.sendMessage({
                 channelId: channel.id,
                 bodyMd,
+                attachments,
                 createTask,
               });
             }}

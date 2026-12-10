@@ -7,9 +7,11 @@ import type {
   ArtifactItem,
   ChannelInfo,
   ChatMessage,
+  LiveAgentStream,
   ManagedProcInfo,
   RuntimeAvailability,
   TaskItem,
+  WorkspacePreferences,
 } from "@shared/models";
 
 export type RailDestination =
@@ -32,9 +34,11 @@ export type RightColumnState =
 interface WorkspaceState {
   ready: boolean;
   dataDir: string;
+  computerName: string;
   destination: RailDestination;
   activeChannelId: string | null;
   rightColumn: RightColumnState;
+  rightColumnExpanded: boolean;
 
   agents: AgentProfile[];
   channels: ChannelInfo[];
@@ -42,7 +46,9 @@ interface WorkspaceState {
   artifacts: ArtifactItem[];
   runtimes: RuntimeAvailability[];
   workingByChannel: Record<string, string[]>;
+  liveStreams: LiveAgentStream[];
   procs: ManagedProcInfo[];
+  preferences: WorkspacePreferences;
 
   messagesByChannel: Record<string, ChatMessage[]>;
   threadMessagesByRoot: Record<string, ChatMessage[]>;
@@ -56,13 +62,18 @@ interface WorkspaceState {
   editingAgentId: string | null;
   deletingAgentId: string | null;
   createChannelOpen: boolean;
+  editingChannelId: string | null;
+  deletingChannelId: string | null;
+  inviteChannelAgentsId: string | null;
   createTaskOpen: boolean;
+  createArtifactOpen: boolean;
   composerAsTask: boolean;
 
   init(): Promise<() => void>;
   setDestination(dest: RailDestination): void;
   selectChannel(channelId: string): Promise<void>;
   setRightColumn(col: RightColumnState): void;
+  setRightColumnExpanded(expanded: boolean): void;
   openThread(rootMessageId: string): Promise<void>;
   openTaskDetail(taskId: string): Promise<void>;
   openArtifact(artifactId: string): Promise<void>;
@@ -75,16 +86,22 @@ interface WorkspaceState {
   setEditingAgentId(agentId: string | null): void;
   setDeletingAgentId(agentId: string | null): void;
   setCreateChannelOpen(open: boolean): void;
+  setEditingChannelId(channelId: string | null): void;
+  setDeletingChannelId(channelId: string | null): void;
+  setInviteChannelAgentsId(channelId: string | null): void;
   setCreateTaskOpen(open: boolean): void;
+  setCreateArtifactOpen(open: boolean): void;
   setComposerAsTask(val: boolean): void;
 }
 
 export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   ready: false,
   dataDir: "",
+  computerName: "Local Mac",
   destination: "chat",
   activeChannelId: null,
   rightColumn: null,
+  rightColumnExpanded: false,
 
   agents: [],
   channels: [],
@@ -92,7 +109,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   artifacts: [],
   runtimes: [],
   workingByChannel: {},
+  liveStreams: [],
   procs: [],
+  preferences: { desktopNotifications: true },
 
   messagesByChannel: {},
   threadMessagesByRoot: {},
@@ -106,7 +125,11 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   editingAgentId: null,
   deletingAgentId: null,
   createChannelOpen: false,
+  editingChannelId: null,
+  deletingChannelId: null,
+  inviteChannelAgentsId: null,
   createTaskOpen: false,
+  createArtifactOpen: false,
   composerAsTask: false,
 
   async init() {
@@ -117,13 +140,16 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     set({
       ready: true,
       dataDir: snap.dataDir,
+      computerName: snap.computerName,
       agents: snap.agents,
       channels: snap.channels,
       tasks: snap.tasks,
       artifacts: snap.artifacts,
       runtimes: snap.runtimes,
       workingByChannel: snap.workingByChannel,
+      liveStreams: snap.liveStreams,
       procs: snap.procs,
+      preferences: snap.preferences,
       activeChannelId: defaultChannel?.id ?? null,
     });
 
@@ -138,27 +164,48 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         const stillExists = s.channels.some((c) => c.id === currActive);
         const rc = get().rightColumn;
         const nextRightColumn =
-          rc?.kind === "agent_profile" && !s.agents.some((a) => a.id === rc.agentId)
+          (rc?.kind === "agent_profile" && !s.agents.some((a) => a.id === rc.agentId)) ||
+          (rc?.kind === "task_detail" && !s.tasks.some((t) => t.id === rc.taskId)) ||
+          (rc?.kind === "artifact" && !s.artifacts.some((a) => a.id === rc.artifactId))
             ? null
             : rc;
         const currEditing = get().editingAgentId;
         const currDeleting = get().deletingAgentId;
+        const currEditCh = get().editingChannelId;
+        const currDelCh = get().deletingChannelId;
+        const currInviteCh = get().inviteChannelAgentsId;
+        const nextActiveChannelId = stillExists ? currActive : (s.channels[0]?.id ?? null);
         set({
           dataDir: s.dataDir,
+          computerName: s.computerName,
           agents: s.agents,
           channels: s.channels,
           tasks: s.tasks,
           artifacts: s.artifacts,
           runtimes: s.runtimes,
           workingByChannel: s.workingByChannel,
+          liveStreams: s.liveStreams,
           procs: s.procs,
-          activeChannelId: stillExists ? currActive : (s.channels[0]?.id ?? null),
+          preferences: s.preferences,
+          activeChannelId: nextActiveChannelId,
           rightColumn: nextRightColumn,
+          ...(nextRightColumn === null ? { rightColumnExpanded: false } : {}),
           editingAgentId:
             currEditing && s.agents.some((a) => a.id === currEditing) ? currEditing : null,
           deletingAgentId:
             currDeleting && s.agents.some((a) => a.id === currDeleting) ? currDeleting : null,
+          editingChannelId:
+            currEditCh && s.channels.some((c) => c.id === currEditCh) ? currEditCh : null,
+          deletingChannelId:
+            currDelCh && s.channels.some((c) => c.id === currDelCh) ? currDelCh : null,
+          inviteChannelAgentsId:
+            currInviteCh && s.channels.some((c) => c.id === currInviteCh)
+              ? currInviteCh
+              : null,
         });
+        if (nextActiveChannelId && nextActiveChannelId !== currActive) {
+          void get().loadChannelMessages(nextActiveChannelId);
+        }
       } else if (ev.type === "message_added" || ev.type === "message_updated") {
         const m = ev.message;
         if (m.taskId) {
@@ -183,11 +230,47 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
           void get().loadChannelMessages(m.channelId);
         } else {
           void get().loadChannelMessages(m.channelId);
+          // Also refresh thread panel if this message is an open thread root
+          if (get().threadMessagesByRoot[m.id]) {
+            void window.raftLocal
+              .listMessages(m.channelId, { threadRootId: m.id })
+              .then((msgs) => {
+                set((state) => ({
+                  threadMessagesByRoot: { ...state.threadMessagesByRoot, [m.id]: msgs },
+                }));
+              });
+          }
         }
 
         if (get().destination === "chat" && get().activeChannelId === m.channelId) {
           void window.raftLocal.markChannelRead(m.channelId);
         }
+      } else if (ev.type === "message_deleted") {
+        const rc = get().rightColumn;
+        if (rc?.kind === "thread" && rc.rootMessageId === ev.messageId) {
+          set({ rightColumn: null });
+        }
+        if (ev.taskId) {
+          void window.raftLocal
+            .listMessages(ev.channelId, { taskId: ev.taskId })
+            .then((msgs) => {
+              set((state) => ({
+                taskMessagesByTask: { ...state.taskMessagesByTask, [ev.taskId!]: msgs },
+              }));
+            });
+        } else if (ev.threadRootId) {
+          void window.raftLocal
+            .listMessages(ev.channelId, { threadRootId: ev.threadRootId })
+            .then((msgs) => {
+              set((state) => ({
+                threadMessagesByRoot: {
+                  ...state.threadMessagesByRoot,
+                  [ev.threadRootId!]: msgs,
+                },
+              }));
+            });
+        }
+        void get().loadChannelMessages(ev.channelId);
       } else if (ev.type === "agent_updated") {
         set((state) => ({
           agents: state.agents.map((a) => (a.id === ev.agent.id ? ev.agent : a)),
@@ -205,6 +288,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         });
       } else if (ev.type === "working_changed") {
         set({ workingByChannel: ev.workingByChannel });
+      } else if (ev.type === "live_streams_updated") {
+        set({ liveStreams: ev.liveStreams });
       } else if (ev.type === "task_updated") {
         set((state) => {
           const exists = state.tasks.some((t) => t.id === ev.task.id);
@@ -230,6 +315,16 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         });
       } else if (ev.type === "procs_updated") {
         set({ procs: ev.procs });
+      } else if (ev.type === "navigate_channel") {
+        void get()
+          .selectChannel(ev.channelId)
+          .then(() => {
+            if (ev.artifactId) {
+              void get().openArtifact(ev.artifactId);
+            } else if (ev.threadRootId) {
+              void get().openThread(ev.threadRootId);
+            }
+          });
       }
     });
 
@@ -254,7 +349,14 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   },
 
   setRightColumn(col) {
-    set({ rightColumn: col });
+    set({
+      rightColumn: col,
+      ...(col === null ? { rightColumnExpanded: false } : {}),
+    });
+  },
+
+  setRightColumnExpanded(expanded) {
+    set({ rightColumnExpanded: expanded });
   },
 
   async openThread(rootMessageId) {
@@ -322,8 +424,20 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   setCreateChannelOpen(open) {
     set({ createChannelOpen: open });
   },
+  setEditingChannelId(channelId) {
+    set({ editingChannelId: channelId });
+  },
+  setDeletingChannelId(channelId) {
+    set({ deletingChannelId: channelId });
+  },
+  setInviteChannelAgentsId(channelId) {
+    set({ inviteChannelAgentsId: channelId });
+  },
   setCreateTaskOpen(open) {
     set({ createTaskOpen: open });
+  },
+  setCreateArtifactOpen(open) {
+    set({ createArtifactOpen: open });
   },
   setComposerAsTask(val) {
     set({ composerAsTask: val });
