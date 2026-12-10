@@ -1,0 +1,20 @@
+@import "tailwindcss";
+@import "@botiverse/raft-ui/styles.css";
+@source "../../../node_modules/@botiverse/raft-ui/dist/**/*.{js,mjs}";
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  background: var(--layer-canvas);
+  color: var(--foreground);
+}
+
+.app-drag-region {
+  -webkit-app-region: drag;
+}
+
+.app-no-drag {
+  -webkit-app-region: no-drag;
+}
