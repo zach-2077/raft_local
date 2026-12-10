@@ -1,0 +1,641 @@
+import { execFile } from "node:child_process";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { promisify } from "node:util";
+import { afterEach, describe, expect, it } from "vitest";
+import { OarAgentHost, type AgentTurnRunner, type TurnRunRequest, type TurnRunResult } from "../src/main/agents/host";
+import { JsonlSessionStore } from "../src/main/sessions/jsonl-store";
+import { ProcManager } from "../src/main/agents/proc-manager";
+import { MAX_CONSECUTIVE_AGENT_TURNS, WakeRouter } from "../src/main/agents/wake-router";
+import { LoopbackBridge } from "../src/main/bridge/server";
+import { resolveAgentCwd } from "../src/main/data-dir";
+import { extractMentions, WorkspaceStore } from "../src/main/db/store";
+import { mergeShellEnvironment, parseShellEnvironment } from "../src/main/shell-env";
+import { detectMentionTrigger, filterMentionAgents } from "../src/shared/mentions";
+import {
+  DEFAULT_AGENT_CWD_TEMPLATE,
+  type AgentProfile,
+  type ChatMessage,
+  type RuntimeAvailability,
+  type RuntimeModelCatalog,
+} from "../src/shared/models";
+
+const execFileAsync = promisify(execFile);
+const CLI_PATH = resolve("out/cli/lraft");
+
+class FakeTurnRunner implements AgentTurnRunner {
+  readonly calls: TurnRunRequest[] = [];
+  readonly #tempDir: string;
+  handler: (req: TurnRunRequest) => Promise<TurnRunResult>;
+
+  constructor(
+    tempDir: string,
+    handler?: (req: TurnRunRequest) => Promise<TurnRunResult>,
+  ) {
+    this.#tempDir = tempDir;
+    this.handler =
+      handler ??
+      (async () => ({
+        text: "Default reply",
+        aborted: false,
+        error: null,
+      }));
+  }
+
+  async listRuntimes(): Promise<RuntimeAvailability[]> {
+    return [{ id: "claude", label: "Claude Code", available: true, detail: "test" }];
+  }
+
+  async listModels(runtimeId: string): Promise<RuntimeModelCatalog> {
+    return { runtimeId, status: "ok", detail: null, models: [] };
+  }
+
+  writeAgentBridgeFile(params: {
+    agentId: string;
+    turnId: string | null;
+    bridgeUrl: string;
+    bridgeToken: string;
+  }): string {
+    const p = join(this.#tempDir, `${params.agentId}.bridge.json`);
+    writeFileSync(
+      p,
+      JSON.stringify({
+        url: params.bridgeUrl,
+        token: params.bridgeToken,
+        agentId: params.agentId,
+        turnId: params.turnId,
+      }),
+      "utf8",
+    );
+    return p;
+  }
+
+  async runTurn(req: TurnRunRequest): Promise<TurnRunResult> {
+    this.calls.push(req);
+    return this.handler(req);
+  }
+
+  async stopAgent(): Promise<void> {}
+  async reconfigureAgent(): Promise<void> {}
+  async removeAgent(): Promise<void> {}
+  async resetSession(): Promise<void> {}
+  async disposeAll(): Promise<void> {}
+}
+
+describe("RaftLocal core storage, wake router, and CLI bridge", () => {
+  const cleanups: Array<() => Promise<void> | void> = [];
+
+  afterEach(async () => {
+    while (cleanups.length > 0) {
+      const fn = cleanups.pop();
+      await fn?.();
+    }
+  });
+
+  function createTempWorkspace() {
+    const dir = mkdtempSync(join(tmpdir(), "raftlocal-test-"));
+    const store = new WorkspaceStore(
+      join(dir, "workspace.sqlite"),
+      join(dir, "artifacts"),
+      join(dir, "agent"),
+    );
+    cleanups.push(() => {
+      store.close();
+      rmSync(dir, { recursive: true, force: true });
+    });
+    return { dir, store };
+  }
+
+  it("parses @mentions while ignoring fenced code blocks", () => {
+    const text = "Hey @Architect and @coder_1, check:\n```\n@ignored_inside_code\n```\nAlso (@Reviewer)";
+    expect(extractMentions(text)).toEqual(["architect", "coder_1", "reviewer"]);
+  });
+
+  it("detects composer @mention triggers before caret and filters/ranks matching agents", () => {
+    expect(detectMentionTrigger("@")).toEqual({ marker: "@", query: "", start: 0 });
+    expect(detectMentionTrigger("hello @te")).toEqual({ marker: "@", query: "te", start: 6 });
+    expect(detectMentionTrigger("帮我看看@arch")).toEqual({ marker: "@", query: "arch", start: 4 });
+    expect(detectMentionTrigger("zach@airwallex.com")).toBeNull();
+    expect(detectMentionTrigger("hello @test next")).toBeNull();
+
+    const sampleAgents: AgentProfile[] = [
+      {
+        id: "ag_1",
+        handle: "tester",
+        name: "QA Reviewer",
+        avatarSeed: "tester",
+        description: "",
+        runtimeId: "claude",
+        modelId: null,
+        effort: null,
+        serviceTier: null,
+        cwd: "/tmp",
+        systemPrompt: "",
+        nativeSessionId: null,
+        status: "idle",
+        statusDetail: null,
+        archivedAt: null,
+        createdAt: 1,
+      },
+      {
+        id: "ag_2",
+        handle: "architect",
+        name: "Test Lead",
+        avatarSeed: "architect",
+        description: "",
+        runtimeId: "antigravity",
+        modelId: null,
+        effort: null,
+        serviceTier: null,
+        cwd: "/tmp",
+        systemPrompt: "",
+        nativeSessionId: null,
+        status: "idle",
+        statusDetail: null,
+        archivedAt: null,
+        createdAt: 2,
+      },
+    ];
+
+    expect(filterMentionAgents(sampleAgents, "").map((a) => a.handle)).toEqual([
+      "tester",
+      "architect",
+    ]);
+    // "test" matches handle prefix on @tester first, then displayName prefix on @architect ("Test Lead")
+    expect(filterMentionAgents(sampleAgents, "test").map((a) => a.handle)).toEqual([
+      "tester",
+      "architect",
+    ]);
+    expect(filterMentionAgents(sampleAgents, "anti").map((a) => a.handle)).toEqual([
+      "architect",
+    ]);
+  });
+
+  it("parses and merges macOS login shell environment safely", () => {
+    const raw =
+      "nvm noisy banner\n__raftlocal_shell_env__\0PATH=/opt/homebrew/bin:/usr/bin\0ANTHROPIC_BASE_URL=https://example.test\0PWD=/wrong\0ELECTRON_RUN_AS_NODE=1\0__raftlocal_shell_env__\nbye";
+    const parsed = parseShellEnvironment(raw);
+    expect(parsed["ANTHROPIC_BASE_URL"]).toBe("https://example.test");
+
+    const target: NodeJS.ProcessEnv = {
+      PATH: "/usr/local/bin:/usr/bin",
+      ELECTRON_IS_DEV: "1",
+      RAFTLOCAL_USER_DATA: "/custom",
+    };
+    mergeShellEnvironment(target, parsed);
+    expect(target["ANTHROPIC_BASE_URL"]).toBe("https://example.test");
+    expect(target["PWD"]).toBeUndefined();
+    expect(target["ELECTRON_RUN_AS_NODE"]).toBeUndefined();
+    expect(target["PATH"]).toBe("/opt/homebrew/bin:/usr/bin:/usr/local/bin");
+  });
+
+  it("manages channels, unread cursors, tasks, multi-version artifacts, and FTS5 search", () => {
+    const { store } = createTempWorkspace();
+
+    const channels = store.listChannels();
+    expect(channels.some((c) => c.slug === "general")).toBe(true);
+    const general = store.getChannelBySlug("general")!;
+
+    const coder = store.createAgent({
+      handle: "coder",
+      name: "Coder",
+      runtimeId: "claude",
+      modelId: "sonnet",
+      effort: "high",
+      serviceTier: "fast",
+      cwd: "/tmp",
+      description: "Writes clean TypeScript",
+    });
+    expect(coder.modelId).toBe("sonnet");
+    expect(coder.effort).toBe("high");
+    expect(coder.serviceTier).toBe("fast");
+
+    const updatedCoder = store.updateAgent({
+      id: coder.id,
+      effort: "max",
+    });
+    expect(updatedCoder.effort).toBe("max");
+
+    const msg1 = store.appendMessage({
+      channelId: general.id,
+      authorId: coder.id,
+      bodyMd: "已完成本地 SQLite 全文索引模块 @me",
+    });
+
+    const chAfter = store.getChannel(general.id)!;
+    expect(chAfter.unreadCount).toBe(1);
+    expect(chAfter.mentionCount).toBe(1);
+
+    // Search via FTS5 / Chinese keyword
+    const hits = store.searchMessages("全文索引");
+    expect(hits.length).toBe(1);
+    expect(hits[0]?.messageId).toBe(msg1.id);
+
+    // Task linked to source message
+    const task = store.createTask({
+      channelId: general.id,
+      title: "补齐单元测试",
+      sourceMessageId: msg1.id,
+      assigneeId: coder.id,
+    });
+    expect(task.ref).toBe("#general:#1");
+    expect(store.getMessage(msg1.id)?.linkedTasks[0]?.ref).toBe("#general:#1");
+
+    // Multi-version artifact written to disk
+    const v1 = store.publishArtifact({
+      channelId: general.id,
+      title: "Architecture Preview",
+      kind: "html",
+      contentText: "<h1>Version 1</h1>",
+      authorId: coder.id,
+    });
+    expect(v1.currentVersion).toBe(1);
+    expect(existsSync(v1.versions[0]!.filePath)).toBe(true);
+
+    const v2 = store.publishArtifact({
+      channelId: general.id,
+      artifactId: v1.id,
+      title: "Architecture Preview",
+      kind: "html",
+      contentText: "<h1>Version 2</h1>",
+      note: "Updated header",
+      authorId: coder.id,
+    });
+    expect(v2.currentVersion).toBe(2);
+    expect(v2.versions).toHaveLength(2);
+  });
+
+  it("updates agent handle/config and cleanly deletes agents while preserving public history and freeing handle", () => {
+    const { store } = createTempWorkspace();
+    const general = store.getChannelBySlug("general")!;
+
+    const testAgent = store.createAgent({
+      handle: "test",
+      name: "Test Bot",
+      runtimeId: "antigravity",
+      cwd: "/tmp",
+    });
+    expect(store.listChannels().some((c) => c.slug === "dm-test")).toBe(true);
+    expect(store.getChannel(general.id)?.memberIds).toContain(testAgent.id);
+
+    // Rename handle + runtime + model + effort
+    const renamed = store.updateAgent({
+      id: testAgent.id,
+      handle: "architect",
+      name: "System Architect",
+      runtimeId: "claude",
+      modelId: "opus",
+      effort: "high",
+      serviceTier: "fast",
+      cwd: "/tmp/project",
+      systemPrompt: "Review carefully",
+    });
+    expect(renamed.handle).toBe("architect");
+    expect(renamed.name).toBe("System Architect");
+    expect(renamed.runtimeId).toBe("claude");
+    expect(renamed.modelId).toBe("opus");
+    expect(renamed.effort).toBe("high");
+    expect(store.listChannels().some((c) => c.slug === "dm-architect")).toBe(true);
+    expect(store.listChannels().some((c) => c.slug === "dm-test")).toBe(false);
+
+    // Post public message, DM message, and assign task
+    const pubMsg = store.appendMessage({
+      channelId: general.id,
+      authorId: renamed.id,
+      bodyMd: "Architecture review complete",
+    });
+    const dmCh = store.openDm(renamed.id);
+    store.appendMessage({
+      channelId: dmCh.id,
+      authorId: renamed.id,
+      bodyMd: "Private DM note",
+    });
+    const task = store.createTask({
+      channelId: general.id,
+      title: "Follow up on ADR",
+      assigneeId: renamed.id,
+      creatorId: renamed.id,
+    });
+
+    // Delete agent completely
+    store.deleteAgent(renamed.id);
+
+    expect(store.listAgents()).toHaveLength(0);
+    expect(store.getAgent("architect")).toBeNull();
+    expect(store.listChannels().some((c) => c.kind === "dm")).toBe(false);
+    expect(store.getChannel(general.id)?.memberIds).not.toContain(renamed.id);
+    expect(store.getTask(task.id)?.assigneeId).toBeNull();
+    expect(store.getTask(task.id)?.creatorId).toBe("@architect");
+    expect(store.getMessage(pubMsg.id)?.authorId).toBe("@architect");
+
+    // Freed handle @architect can be created again without constraint collision
+    const recreated = store.createAgent({
+      handle: "architect",
+      name: "New Architect",
+      runtimeId: "pi",
+    });
+    expect(recreated.handle).toBe("architect");
+    expect(recreated.id).not.toBe(renamed.id);
+    expect(recreated.cwd).toContain(`/agent/${recreated.id}`);
+    expect(existsSync(recreated.cwd)).toBe(true);
+
+    // Production default without test override resolves to ~/.raft_local/agent/{agent_id}
+    const prodDefault = resolveAgentCwd(DEFAULT_AGENT_CWD_TEMPLATE, "ag_demo123");
+    expect(prodDefault.cwd).toBe(join(homedir(), ".raft_local", "agent", "ag_demo123"));
+    expect(prodDefault.ensureExists).toBe(true);
+  });
+
+  it("wakes mentioned agents, deduplicates CLI vs stdout replies, and trips 4-turn loop breaker", async () => {
+    const { dir, store } = createTempWorkspace();
+    const general = store.getChannelBySlug("general")!;
+
+    const alpha = store.createAgent({
+      handle: "alpha",
+      name: "Alpha",
+      runtimeId: "claude",
+      cwd: dir,
+    });
+    const beta = store.createAgent({
+      handle: "beta",
+      name: "Beta",
+      runtimeId: "agy",
+      cwd: dir,
+    });
+
+    const addedMessages: ChatMessage[] = [];
+    const runner = new FakeTurnRunner(dir);
+    const router = new WakeRouter({
+      store,
+      runner,
+      callbacks: {
+        onMessageAdded: (m) => addedMessages.push(m),
+        onMessageUpdated: () => {},
+        onWorkingChanged: () => {},
+      },
+    });
+    router.configureBridge({
+      bridgeUrl: "http://127.0.0.1:9999",
+      bridgeToken: "tok",
+      cliBinDir: dir,
+      cliBinPath: CLI_PATH,
+    });
+
+    // 1) Dual-channel dedup: if turn replied via CLI, stdout fallback must NOT post a second bubble
+    runner.handler = async (req) => {
+      router.markTurnRepliedViaCli(req.turnId);
+      store.appendMessage({
+        channelId: general.id,
+        authorId: req.agent.id,
+        bodyMd: "Reply sent via lraft CLI",
+      });
+      return { text: "Duplicate stdout summary that should be suppressed", aborted: false, error: null };
+    };
+
+    const humanMsg1 = store.appendMessage({
+      channelId: general.id,
+      authorId: "me",
+      bodyMd: "Hello @alpha please check",
+    });
+    router.handleMessagePosted(humanMsg1);
+    await router.drain();
+
+    const msgsAfterDedup = store.listMessages(general.id);
+    expect(msgsAfterDedup.filter((m) => m.authorId === alpha.id)).toHaveLength(1);
+    expect(msgsAfterDedup[msgsAfterDedup.length - 1]?.bodyMd).toBe("Reply sent via lraft CLI");
+
+    // 2) Ping-pong loop breaker: alpha <-> beta endlessly mentioning each other
+    runner.handler = async (req) => {
+      const otherHandle = req.agent.id === alpha.id ? "beta" : "alpha";
+      return {
+        text: `Ping back to @${otherHandle}`,
+        aborted: false,
+        error: null,
+      };
+    };
+
+    const humanKickoff = store.appendMessage({
+      channelId: general.id,
+      authorId: "me",
+      bodyMd: "Start debate @alpha",
+    });
+    router.handleMessagePosted(humanKickoff);
+
+    // Wait across chained microtasks until queue settles
+    for (let i = 0; i < 12; i++) {
+      await router.drain();
+      await new Promise((r) => setTimeout(r, 10));
+    }
+
+    const allMsgs = store.listMessages(general.id);
+    const breakerMsg = allMsgs.find((m) => m.actionCard?.kind === "loop_breaker");
+    expect(breakerMsg).toBeDefined();
+    expect(store.getChannel(general.id)?.consecutiveAgentTurns).toBe(
+      MAX_CONSECUTIVE_AGENT_TURNS,
+    );
+
+    // 3) Approving "continue" on the loop breaker resets counter and runs one more turn
+    runner.handler = async () => ({
+      text: "Final consensus reached, no further mentions.",
+      aborted: false,
+      error: null,
+    });
+    router.resolveLoopBreaker(breakerMsg!.id, "continue");
+    for (let i = 0; i < 5; i++) {
+      await router.drain();
+      await new Promise((r) => setTimeout(r, 10));
+    }
+
+    const afterContinue = store.listMessages(general.id);
+    expect(
+      afterContinue.some((m) => m.bodyMd.includes("Final consensus reached")),
+    ).toBe(true);
+  });
+
+  it("executes real compiled lraft CLI commands end-to-end over LoopbackBridge", async () => {
+    const { dir, store } = createTempWorkspace();
+    const coder = store.createAgent({
+      handle: "coder",
+      name: "Coder",
+      runtimeId: "claude",
+      cwd: dir,
+    });
+
+    const runner = new FakeTurnRunner(dir, async () => ({
+      text: "",
+      aborted: false,
+      error: null,
+    }));
+    const procManager = new ProcManager(() => {});
+    const router = new WakeRouter({
+      store,
+      runner,
+      callbacks: {
+        onMessageAdded: () => {},
+        onMessageUpdated: () => {},
+        onWorkingChanged: () => {},
+      },
+    });
+    const bridge = new LoopbackBridge({
+      store,
+      wakeRouter: router,
+      procManager,
+      callbacks: {
+        onMessageAdded: () => {},
+        onTaskUpdated: () => {},
+        onArtifactUpdated: () => {},
+      },
+    });
+    const { url, token } = await bridge.start();
+    cleanups.push(async () => {
+      procManager.disposeAll();
+      await bridge.stop();
+    });
+
+    const bridgeFile = runner.writeAgentBridgeFile({
+      agentId: coder.id,
+      turnId: "turn_cli_e2e",
+      bridgeUrl: url,
+      bridgeToken: token,
+    });
+
+    // Unauthorized token check
+    const badBridgeFile = join(dir, "bad.bridge.json");
+    writeFileSync(
+      badBridgeFile,
+      JSON.stringify({ url, token: "wrong-token", agentId: coder.id }),
+      "utf8",
+    );
+    await expect(
+      execFileAsync(CLI_PATH, ["--bridge", badBridgeFile, "server", "info"]),
+    ).rejects.toThrow();
+
+    // 1. server info
+    const infoRes = await execFileAsync(CLI_PATH, ["--bridge", bridgeFile, "server", "info"]);
+    expect(infoRes.stdout).toContain("#general");
+    expect(infoRes.stdout).toContain("@coder");
+
+    // 2. message send & read
+    await execFileAsync(CLI_PATH, [
+      "--bridge",
+      bridgeFile,
+      "message",
+      "send",
+      "--target",
+      "#general",
+      "--body",
+      "Hello from compiled lraft CLI!",
+    ]);
+    const readRes = await execFileAsync(CLI_PATH, [
+      "--bridge",
+      bridgeFile,
+      "message",
+      "read",
+      "--target",
+      "#general",
+    ]);
+    expect(readRes.stdout).toContain("Hello from compiled lraft CLI!");
+
+    // 3. task create & update
+    const taskCreate = await execFileAsync(CLI_PATH, [
+      "--bridge",
+      bridgeFile,
+      "task",
+      "create",
+      "--target",
+      "#general",
+      "--title",
+      "Implement SQLite WAL",
+    ]);
+    expect(taskCreate.stdout).toContain("#general:#1");
+
+    await execFileAsync(CLI_PATH, [
+      "--bridge",
+      bridgeFile,
+      "task",
+      "update",
+      "--ref",
+      "#general:#1",
+      "--status",
+      "done",
+    ]);
+    expect(store.getTask("#general:#1")?.status).toBe("done");
+
+    // 4. artifact publish
+    const htmlFile = join(dir, "demo.html");
+    writeFileSync(htmlFile, "<!doctype html><h1>Local Porthole Demo</h1>", "utf8");
+    const artPub = await execFileAsync(CLI_PATH, [
+      "--bridge",
+      bridgeFile,
+      "artifact",
+      "publish",
+      "--target",
+      "#general",
+      "--title",
+      "Demo Card",
+      "--file",
+      htmlFile,
+      "--note",
+      "Initial HTML card",
+    ]);
+    expect(artPub.stdout).toContain("v1");
+    expect(store.listArtifacts()).toHaveLength(1);
+
+    // 5. proc start / list / stop
+    const procStart = await execFileAsync(CLI_PATH, [
+      "--bridge",
+      bridgeFile,
+      "proc",
+      "start",
+      "--name",
+      "sleeper",
+      "--",
+      "sleep 20",
+    ]);
+    expect(procStart.stdout).toContain('Started background job "sleeper"');
+
+    const procList = await execFileAsync(CLI_PATH, ["--bridge", bridgeFile, "proc", "list"]);
+    expect(procList.stdout).toContain("sleeper");
+
+    await execFileAsync(CLI_PATH, [
+      "--bridge",
+      bridgeFile,
+      "proc",
+      "stop",
+      "--name",
+      "sleeper",
+    ]);
+    expect(procManager.list()[0]?.status).toBe("stopped");
+  });
+
+  it("probes local OAR runtimes installed on this machine", async () => {
+    const { dir, store } = createTempWorkspace();
+    const jsonl = new JsonlSessionStore(join(dir, "sessions"));
+    const host = new OarAgentHost({
+      store,
+      jsonl,
+      sessionsDir: join(dir, "sessions"),
+      callbacks: {
+        onAgentUpdated: () => {},
+        onAgentStep: () => {},
+      },
+    });
+    cleanups.push(() => host.disposeAll());
+
+    const runtimes = await host.listRuntimes();
+    expect(runtimes.map((r) => r.id)).toEqual([
+      "claude",
+      "cursor",
+      "codex",
+      "antigravity",
+      "pi",
+    ]);
+
+    const claudeCatalog = await host.listModels("claude");
+    expect(["ok", "unauthenticated", "unavailable"]).toContain(claudeCatalog.status);
+
+    const piCatalog = await host.listModels("pi");
+    expect(piCatalog.status).toBe("ok");
+    expect(piCatalog.models.length).toBeGreaterThan(0);
+  });
+});
