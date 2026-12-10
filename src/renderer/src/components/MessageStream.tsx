@@ -649,10 +649,6 @@ export function MessageStream({
                   </MessageItemSenderButton>
                   <MessageItemSenderBadges>
                     {renderAgentIdentityBadges(agent)}
-                    <Badge variant="busy" appearance="soft">
-                      <Spinner />
-                      {t("实时生成中", "Generating")}
-                    </Badge>
                   </MessageItemSenderBadges>
                 </MessageItemSenderGroup>
 
@@ -669,23 +665,24 @@ export function MessageStream({
               </MessageItemHeader>
 
               <MessageItemBody className="space-y-1.5">
-                {stream.activeToolTitle ? (
-                  <div className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-line-seam bg-fill-subtle px-2.5 py-1">
-                    <Spinner className="size-3 shrink-0" />
-                    <TextMono size="meta" className="shrink-0">
-                      {stream.activeToolTitle}
+                <div className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-line-seam bg-fill-subtle px-2.5 py-1">
+                  <Spinner className="size-3 shrink-0" />
+                  <TextMono size="meta" className="shrink-0">
+                    {stream.activeToolTitle ??
+                      (showStreamingMd
+                        ? t("实时生成中", "Generating")
+                        : t("思考中", "Thinking"))}
+                  </TextMono>
+                  {stream.activeToolDetail ? (
+                    <TextMono
+                      size="meta"
+                      variant="note"
+                      className="max-w-md truncate"
+                    >
+                      {stream.activeToolDetail.replace(/\*\*/g, "")}
                     </TextMono>
-                    {stream.activeToolDetail ? (
-                      <TextMono
-                        size="meta"
-                        variant="note"
-                        className="max-w-md truncate"
-                      >
-                        {stream.activeToolDetail}
-                      </TextMono>
-                    ) : null}
-                  </div>
-                ) : null}
+                  ) : null}
+                </div>
 
                 {showStreamingMd ? (
                   <MarkdownView
@@ -693,10 +690,6 @@ export function MessageStream({
                     agents={agents}
                     onClickAgent={onOpenAgent}
                   />
-                ) : !stream.activeToolTitle ? (
-                  <TextSans size="small" variant="note">
-                    {t("正在思考并准备回复…", "Thinking…")}
-                  </TextSans>
                 ) : null}
               </MessageItemBody>
             </MessageItemContent>
