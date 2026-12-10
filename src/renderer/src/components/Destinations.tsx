@@ -37,6 +37,7 @@ import {
   SegmentedControl,
   SegmentedControlItem,
   SegmentedControlLabel,
+  Spinner,
   Status,
   TaskBoardColumn,
   TaskBoardColumnCount,
@@ -65,6 +66,7 @@ import {
 import {
   Activity,
   Bot,
+  Check,
   CheckCheck,
   Cpu,
   Dices,
@@ -519,6 +521,33 @@ export function AgentsDestination() {
   const { resolvedMode } = useTheme();
   const { t } = useI18n();
 
+  const [refreshingRuntimes, setRefreshingRuntimes] = useState(false);
+  const [refreshSuccessInfo, setRefreshSuccessInfo] = useState<{
+    ready: number;
+    total: number;
+  } | null>(null);
+  const [lastCheckedAt, setLastCheckedAt] = useState<number | null>(null);
+
+  const handleRefreshRuntimes = async () => {
+    if (refreshingRuntimes) return;
+    setRefreshingRuntimes(true);
+    setRefreshSuccessInfo(null);
+    try {
+      const [list] = await Promise.all([
+        window.raftLocal.refreshRuntimes(),
+        new Promise((resolve) => window.setTimeout(resolve, 320)),
+      ]);
+      const ready = list.filter((rt) => rt.available).length;
+      setLastCheckedAt(Date.now());
+      setRefreshSuccessInfo({ ready, total: list.length });
+      window.setTimeout(() => {
+        setRefreshSuccessInfo(null);
+      }, 2400);
+    } finally {
+      setRefreshingRuntimes(false);
+    }
+  };
+
   return (
     <Panel className="flex h-full flex-col">
       <PanelHeader>
@@ -555,24 +584,43 @@ export function AgentsDestination() {
                 );
               }}
             >
-              <Dices className="mr-1 size-3.5" />
+              <Dices className="size-3.5" />
               {t("重随全部头像", "Reroll all avatars")}
             </Button>
           ) : null}
           <Button
             variant="outline"
             size="sm"
-            onClick={() => void window.raftLocal.refreshRuntimes()}
+            data-testid="refresh-runtimes-btn"
+            disabled={refreshingRuntimes}
+            onClick={() => void handleRefreshRuntimes()}
           >
-            <RefreshCw className="mr-1 size-3.5" />
-            {t("重新检测运行时", "Refresh runtimes")}
+            {refreshingRuntimes ? (
+              <>
+                <RefreshCw className="size-3.5 animate-spin" />
+                {t("正在检测…", "Checking…")}
+              </>
+            ) : refreshSuccessInfo ? (
+              <>
+                <Check className="size-3.5" />
+                {t(
+                  `已更新 (${String(refreshSuccessInfo.ready)}/${String(refreshSuccessInfo.total)} 可用)`,
+                  `Updated (${String(refreshSuccessInfo.ready)}/${String(refreshSuccessInfo.total)} ready)`,
+                )}
+              </>
+            ) : (
+              <>
+                <RefreshCw className="size-3.5" />
+                {t("重新检测运行时", "Refresh runtimes")}
+              </>
+            )}
           </Button>
           <Button
             variant="primary"
             size="sm"
             onClick={() => setCreateAgentOpen(true)}
           >
-            <Plus className="mr-1 size-3.5" />
+            <Plus className="size-3.5" />
             {t("添加本地 Agent", "Add local Agent")}
           </Button>
         </PanelActions>
@@ -718,14 +766,31 @@ export function AgentsDestination() {
           </div>
 
           <div className="space-y-2.5">
-            <TextHeading level={4}>
-              {t("支持的 5 款本地运行时", "5 Supported Local Runtimes")}
-            </TextHeading>
+            <div className="flex items-center justify-between gap-2">
+              <TextHeading level={4}>
+                {t("支持的 5 款本地运行时", "5 Supported Local Runtimes")}
+              </TextHeading>
+              {refreshingRuntimes ? (
+                <TextMono size="meta" variant="note">
+                  {t("正在探测本机 CLI…", "Probing local CLIs…")}
+                </TextMono>
+              ) : lastCheckedAt ? (
+                <TextMono size="meta" variant="note">
+                  {t(
+                    `上次检测 ${new Date(lastCheckedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`,
+                    `Checked ${new Date(lastCheckedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`,
+                  )}
+                </TextMono>
+              ) : null}
+            </div>
             <div className="grid grid-cols-2 gap-2.5">
               {runtimes.map((rt) => {
                 const iconSrc = resolvedMode === "dark" ? rt.iconDark : rt.iconLight;
                 return (
-                  <Card key={rt.id}>
+                  <Card
+                    key={rt.id}
+                    className={refreshingRuntimes ? "opacity-75 transition-opacity" : "transition-opacity"}
+                  >
                     <CardContent className="flex items-center justify-between p-3">
                       <div className="flex items-center gap-2.5">
                         {iconSrc ? (
@@ -736,11 +801,19 @@ export function AgentsDestination() {
                         <div>
                           <TextSans size="small">{rt.label}</TextSans>
                           <TextMono size="meta" variant="note">
-                            {rt.available ? rt.detail : t("未安装", "Not installed")}
+                            {refreshingRuntimes
+                              ? t("检测中…", "Checking…")
+                              : rt.available
+                                ? rt.detail
+                                : t("未安装", "Not installed")}
                           </TextMono>
                         </div>
                       </div>
-                      <Status presence={rt.available ? "online" : "offline"} size="sm" />
+                      {refreshingRuntimes ? (
+                        <Spinner className="size-3.5" />
+                      ) : (
+                        <Status presence={rt.available ? "online" : "offline"} size="sm" />
+                      )}
                     </CardContent>
                   </Card>
                 );
