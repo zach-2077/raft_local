@@ -476,8 +476,10 @@ export function MessageStream({
                     {hasThreadSummary ? (
                       <MessageReplies onClick={() => onOpenThread?.(msg.id)}>
                         <MessageRepliesSummary>
-                          <MessageRepliesSummaryItem>
-                            <MessageSquareReply className="size-3.5" />
+                          <MessageRepliesSummaryItem className="gap-1.5">
+                            <span className="inline-flex w-[19px] shrink-0 items-center justify-center">
+                              <MessageSquareReply className="size-3.5" />
+                            </span>
                             <span>
                               {msg.replyCount > 0
                                 ? t(
@@ -498,22 +500,29 @@ export function MessageStream({
                                 );
                           const repSender =
                             rep.authorId === "me"
-                              ? t("你", "You")
+                              ? meLabel
                               : (repAgent?.name ?? rep.authorId);
+                          const cleanRepPreview = (rep.preview || "")
+                            .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+                            .replace(/\*\*([^*]+)\*\*/g, "$1");
                           return (
-                            <MessageRepliesItem key={rep.id}>
+                            <MessageRepliesItem
+                              key={rep.id}
+                              className="min-h-5 items-center"
+                            >
                               <ActorAvatar
                                 actorId={rep.authorId}
                                 agents={agents}
                                 size="2xs"
                               />
-                              <MessageRepliesItemSender>
+                              <MessageRepliesItemSender className="leading-5">
                                 {repSender}
                               </MessageRepliesItemSender>
-                              <MessageRepliesItemContent>
-                                {rep.preview || t("（附件消息）", "(Attachment)")}
+                              <MessageRepliesItemContent className="leading-5">
+                                {cleanRepPreview || t("（附件消息）", "(Attachment)")}
                               </MessageRepliesItemContent>
                               <MessageRepliesItemTime
+                                className="leading-5"
                                 dateTime={new Date(rep.createdAt).toISOString()}
                               >
                                 {formatTime(rep.createdAt)}
@@ -530,12 +539,26 @@ export function MessageStream({
                             st.activeToolTitle ||
                             t("正在思考并准备回复…", "Thinking…");
                           return (
-                            <MessageRepliesItem key={st.turnId}>
-                              <Spinner className="size-3 shrink-0" />
-                              <MessageRepliesItemSender>{stName}</MessageRepliesItemSender>
-                              <MessageRepliesItemContent>
-                                {stPreview.replace(/\s+/g, " ").slice(0, 120)}
+                            <MessageRepliesItem
+                              key={st.turnId}
+                              className="min-h-5 items-center"
+                            >
+                              <ActorAvatar
+                                actorId={st.agentId}
+                                agents={agents}
+                                size="2xs"
+                              />
+                              <MessageRepliesItemSender className="leading-5">
+                                {stName}
+                              </MessageRepliesItemSender>
+                              <MessageRepliesItemContent className="leading-5">
+                                {stPreview
+                                  .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+                                  .replace(/\*\*([^*]+)\*\*/g, "$1")
+                                  .replace(/\s+/g, " ")
+                                  .slice(0, 120)}
                               </MessageRepliesItemContent>
+                              <Spinner className="ml-auto size-3 shrink-0" />
                             </MessageRepliesItem>
                           );
                         })}
