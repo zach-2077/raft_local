@@ -171,6 +171,7 @@ export function WorkspaceRail() {
           return (
             <AppRailItem
               key={item.id}
+              data-testid={`rail-${item.id}`}
               selected={selected}
               title={item.label}
               onClick={() => setDestination(item.id)}

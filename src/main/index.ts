@@ -213,7 +213,7 @@ async function bootstrap(): Promise<void> {
     }
   });
 
-  createMainWindow();
+  createMainWindow(store);
 
   app.on("second-instance", () => {
     const win = BrowserWindow.getAllWindows()[0];
@@ -225,7 +225,7 @@ async function bootstrap(): Promise<void> {
 
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) {
-      createMainWindow();
+      createMainWindow(store);
     }
   });
 

@@ -1,7 +1,8 @@
 import { join } from "node:path";
 import { app, BrowserWindow, shell } from "electron";
+import type { WorkspaceStore } from "./db/store";
 
-export function createMainWindow(): BrowserWindow {
+export function createMainWindow(store?: WorkspaceStore): BrowserWindow {
   const isSmoke = process.env["RAFTLOCAL_SMOKE_EXIT"] === "1";
   const win = new BrowserWindow({
     width: 1360,
@@ -311,17 +312,56 @@ export function createMainWindow(): BrowserWindow {
               };
             })()`,
           )
-          .then((res: {
+          .then(async (res: {
             ok: boolean;
             footerWidth: number;
             composerWidth: number;
           }) => {
-            if (!res.ok || errors.length > 0 || res.composerWidth < res.footerWidth - 64) {
-              console.error("Smoke check failed:", { res, errors });
+            let activityRowsNonOverlapping = true;
+            if (store) {
+              store.appendMessage({
+                channelId: "ch_general",
+                authorId: "ag_smoke_1",
+                bodyMd: "First agent update mentioning @me with multi-line progress notes.",
+              });
+              store.appendMessage({
+                channelId: "ch_general",
+                authorId: "ag_smoke_2",
+                bodyMd: "Second agent update mentioning @me on merge request !125.",
+              });
+              activityRowsNonOverlapping = await win.webContents.executeJavaScript(`
+                (async () => {
+                  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+                  const actRail = document.querySelector('[data-testid="rail-activity"]');
+                  if (!actRail) return false;
+                  actRail.click();
+                  await sleep(140);
+                  const rows = Array.from(document.querySelectorAll('[data-slot="inbox-item"]'));
+                  if (rows.length < 2) return false;
+                  const r0 = rows[0].getBoundingClientRect();
+                  const r1 = rows[1].getBoundingClientRect();
+                  const vp = document.querySelector('[data-slot="activity-inbox-viewport"]');
+                  const nested = vp ? vp.querySelectorAll('[data-slot="panel-scroll-viewport"]').length : 99;
+                  return r0.height >= 44 && r1.height >= 44 && r1.top >= r0.bottom - 1 && nested === 0;
+                })()
+              `);
+            }
+
+            if (
+              !res.ok ||
+              !activityRowsNonOverlapping ||
+              errors.length > 0 ||
+              res.composerWidth < res.footerWidth - 64
+            ) {
+              console.error("Smoke check failed:", {
+                res,
+                activityRowsNonOverlapping,
+                errors,
+              });
               app.exit(1);
               return;
             }
-            console.log("Smoke check passed:", res);
+            console.log("Smoke check passed:", { ...res, activityRowsNonOverlapping });
             app.quit();
           })
           .catch((err) => {

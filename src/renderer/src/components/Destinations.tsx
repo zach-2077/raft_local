@@ -17,13 +17,14 @@ import {
   Field,
   FieldLabel,
   InboxItem,
-  InboxItemBody,
   InboxItemContent,
   InboxItemHeading,
   InboxItemLeading,
   InboxItemMessage,
+  InboxItemSender,
   InboxItemTimestamp,
   InboxItemTitle,
+  InboxItemTrailing,
   InboxItemTrigger,
   Input,
   Panel,
@@ -65,6 +66,7 @@ import {
 } from "@botiverse/raft-ui";
 import {
   Activity,
+  AtSign,
   Bot,
   Check,
   CheckCheck,
@@ -73,10 +75,12 @@ import {
   FileCode2,
   ListTodo,
   MessageSquare,
+  MessageSquareReply,
   Pencil,
   Plus,
   RefreshCw,
   RotateCcw,
+  ShieldAlert,
   Trash2,
   Upload,
 } from "lucide-react";
@@ -104,9 +108,37 @@ function formatActivityTitle(entry: ActivityFeedEntry, isZh: boolean): string {
   }
 }
 
+function cleanActivityPreview(raw: string): string {
+  return raw
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function renderActivityKindIcon(kind: ActivityFeedEntry["kind"]) {
+  switch (kind) {
+    case "thread_reply":
+      return <MessageSquareReply />;
+    case "mention":
+      return <AtSign />;
+    case "artifact_update":
+      return <FileCode2 />;
+    case "task_assigned":
+      return <ListTodo />;
+    case "loop_paused":
+      return <ShieldAlert />;
+    case "dm":
+    default:
+      return <MessageSquare />;
+  }
+}
+
 export function ActivityDestination() {
   const activityFeed = useWorkspaceStore((s) => s.activityFeed);
   const agents = useWorkspaceStore((s) => s.agents);
+  const userName = useWorkspaceStore((s) => s.preferences.userName);
   const refreshActivity = useWorkspaceStore((s) => s.refreshActivity);
   const selectChannel = useWorkspaceStore((s) => s.selectChannel);
   const openThread = useWorkspaceStore((s) => s.openThread);
@@ -143,7 +175,7 @@ export function ActivityDestination() {
               void window.raftLocal.markAllActivityRead().then(() => refreshActivity());
             }}
           >
-            <CheckCheck className="mr-1 size-3.5" />
+            <CheckCheck className="size-3.5" />
             {t("全部标为已读", "Mark all as read")}
           </Button>
         </PanelActions>
@@ -168,21 +200,32 @@ export function ActivityDestination() {
       </ActivityInboxControls>
 
       <ActivityInboxViewport className="min-h-0 flex-1">
-        <PanelScrollViewport className="h-full" contentClassName="divide-y divide-line-seam">
-          {items.length === 0 ? (
-            <EmptyState className="py-16">
-              <EmptyStateContent>
-                <EmptyStateIcon>
-                  <Activity className="size-6" />
-                </EmptyStateIcon>
-                <EmptyStateTitle>
-                  {t("没有待处理的动态", "No pending activity")}
-                </EmptyStateTitle>
-              </EmptyStateContent>
-            </EmptyState>
-          ) : (
-            items.map((entry) => (
-              <InboxItem key={entry.id}>
+        {items.length === 0 ? (
+          <EmptyState className="py-16">
+            <EmptyStateContent>
+              <EmptyStateIcon>
+                <Activity className="size-6" />
+              </EmptyStateIcon>
+              <EmptyStateTitle>
+                {t("没有待处理的动态", "No pending activity")}
+              </EmptyStateTitle>
+            </EmptyStateContent>
+          </EmptyState>
+        ) : (
+          items.map((entry) => {
+            const ag = agents.find(
+              (a) => a.id === entry.authorId || a.handle === entry.authorId,
+            );
+            const authorLabel =
+              entry.authorId === "me"
+                ? userName.trim() || t("你", "You")
+                : (ag?.name ?? entry.authorId);
+
+            return (
+              <InboxItem
+                key={entry.id}
+                data-unread={entry.unread ? "true" : undefined}
+              >
                 <InboxItemTrigger
                   onClick={() => {
                     void selectChannel(entry.channelId).then(() => {
@@ -193,32 +236,34 @@ export function ActivityDestination() {
                       }
                     });
                   }}
-                >
-                  <InboxItemLeading>
-                    <ActorAvatar actorId={entry.authorId} agents={agents} size="sm" />
-                  </InboxItemLeading>
-                  <InboxItemContent>
-                    <InboxItemHeading>
-                      <InboxItemTitle className="flex items-center gap-2">
-                        <span>{formatActivityTitle(entry, isZh)}</span>
-                        {entry.unread ? <Status variant="accent" size="xs" /> : null}
-                      </InboxItemTitle>
-                      <InboxItemTimestamp>
-                        {new Date(entry.createdAt).toLocaleTimeString([], {
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })}
-                      </InboxItemTimestamp>
-                    </InboxItemHeading>
-                    <InboxItemBody>
-                      <InboxItemMessage>{entry.preview}</InboxItemMessage>
-                    </InboxItemBody>
-                  </InboxItemContent>
-                </InboxItemTrigger>
+                />
+                <InboxItemLeading>
+                  <ActorAvatar actorId={entry.authorId} agents={agents} size="md" />
+                </InboxItemLeading>
+                <InboxItemContent>
+                  <InboxItemHeading>
+                    <InboxItemTitle>
+                      {renderActivityKindIcon(entry.kind)}
+                      <span>{formatActivityTitle(entry, isZh)}</span>
+                    </InboxItemTitle>
+                  </InboxItemHeading>
+                  <InboxItemMessage>
+                    <InboxItemSender>{authorLabel}: </InboxItemSender>
+                    {cleanActivityPreview(entry.preview)}
+                  </InboxItemMessage>
+                </InboxItemContent>
+                <InboxItemTrailing>
+                  <InboxItemTimestamp>
+                    {new Date(entry.createdAt).toLocaleTimeString([], {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })}
+                  </InboxItemTimestamp>
+                </InboxItemTrailing>
               </InboxItem>
-            ))
-          )}
-        </PanelScrollViewport>
+            );
+          })
+        )}
       </ActivityInboxViewport>
     </ActivityInboxPanel>
   );
@@ -308,7 +353,13 @@ export function TasksDestination() {
         </TasksPanelToolbarGroup>
       </TasksPanelToolbar>
 
-      <TasksPanelViewport className="min-h-0 flex-1">
+      <TasksPanelViewport
+        className="min-h-0 flex-1"
+        orientation={filtered.length > 0 && view === "board" ? "both" : "vertical"}
+        contentClassName={
+          filtered.length === 0 ? "" : view === "board" ? "p-4" : "space-y-2 p-4"
+        }
+      >
         {filtered.length === 0 ? (
           <EmptyState className="py-20">
             <EmptyStateContent>
@@ -324,99 +375,91 @@ export function TasksDestination() {
             </EmptyStateContent>
           </EmptyState>
         ) : view === "board" ? (
-          <PanelScrollViewport
-            className="h-full"
-            orientation="both"
-            contentClassName="p-4"
-          >
-            <TaskBoardRoot className="grid grid-cols-4 gap-3">
-              {boardColumns.map((col) => {
-                const colTasks = filtered.filter((item) => item.status === col.id);
-                return (
-                  <TaskBoardColumn key={col.id}>
-                    <TaskBoardColumnHeading className="mb-2 flex items-center justify-between px-1">
-                      <TextMono size="meta">{col.label}</TextMono>
-                      <TaskBoardColumnCount>{colTasks.length}</TaskBoardColumnCount>
-                    </TaskBoardColumnHeading>
-                    <TaskBoardColumnPanel>
-                      <TaskBoardColumnItems className="space-y-2">
-                        {colTasks.map((item) => {
-                          const ag = agents.find((a) => a.id === item.assigneeId);
-                          return (
-                            <TaskCard
-                              key={item.id}
-                              className="cursor-pointer"
-                              onClick={() => void openTaskInContext(item.id, item.channelId)}
-                            >
-                              <TaskCardRow>
-                                <TaskCardStatus
-                                  status={
-                                    item.status === "in_progress"
-                                      ? "in-progress"
-                                      : item.status
-                                  }
-                                />
-                                <TaskCardBody>
-                                  <TaskCardTitle>{item.title}</TaskCardTitle>
-                                  <TaskCardMeta className="flex items-center gap-1.5">
-                                    <TaskCardChannel>#{item.channelSlug}</TaskCardChannel>
-                                    <TaskCardNumber>#{item.number}</TaskCardNumber>
-                                    {ag ? (
-                                      <Badge variant="information" appearance="soft">
-                                        @{ag.handle}
-                                      </Badge>
-                                    ) : item.assigneeId === "me" ? (
-                                      <Badge variant="you" appearance="soft">
-                                        {t("你", "You")}
-                                      </Badge>
-                                    ) : null}
-                                  </TaskCardMeta>
-                                </TaskCardBody>
-                              </TaskCardRow>
-                            </TaskCard>
-                          );
-                        })}
-                      </TaskBoardColumnItems>
-                    </TaskBoardColumnPanel>
-                  </TaskBoardColumn>
-                );
-              })}
-            </TaskBoardRoot>
-          </PanelScrollViewport>
-        ) : (
-          <PanelScrollViewport className="h-full" contentClassName="space-y-2 p-4">
-            {filtered.map((item) => {
-              const ag = agents.find((a) => a.id === item.assigneeId);
+          <TaskBoardRoot className="grid grid-cols-4 gap-3">
+            {boardColumns.map((col) => {
+              const colTasks = filtered.filter((item) => item.status === col.id);
               return (
-                <TaskCard
-                  key={item.id}
-                  className="cursor-pointer"
-                  onClick={() => void openTaskInContext(item.id, item.channelId)}
-                >
-                  <TaskCardRow>
-                    <TaskCardStatus
-                      status={item.status === "in_progress" ? "in-progress" : item.status}
-                    />
-                    <TaskCardBody>
-                      <TaskCardTitle>{item.title}</TaskCardTitle>
-                      <TaskCardMeta className="flex items-center gap-2">
-                        <TaskCardChannel>#{item.channelSlug}</TaskCardChannel>
-                        <TaskCardNumber>#{item.number}</TaskCardNumber>
-                        <Badge variant="default" appearance="outline">
-                          {item.status}
-                        </Badge>
-                        {ag ? (
-                          <Badge variant="information" appearance="soft">
-                            @{ag.handle}
-                          </Badge>
-                        ) : null}
-                      </TaskCardMeta>
-                    </TaskCardBody>
-                  </TaskCardRow>
-                </TaskCard>
+                <TaskBoardColumn key={col.id}>
+                  <TaskBoardColumnHeading className="mb-2 flex items-center justify-between px-1">
+                    <TextMono size="meta">{col.label}</TextMono>
+                    <TaskBoardColumnCount>{colTasks.length}</TaskBoardColumnCount>
+                  </TaskBoardColumnHeading>
+                  <TaskBoardColumnPanel>
+                    <TaskBoardColumnItems className="space-y-2">
+                      {colTasks.map((item) => {
+                        const ag = agents.find((a) => a.id === item.assigneeId);
+                        return (
+                          <TaskCard
+                            key={item.id}
+                            className="cursor-pointer"
+                            onClick={() => void openTaskInContext(item.id, item.channelId)}
+                          >
+                            <TaskCardRow>
+                              <TaskCardStatus
+                                status={
+                                  item.status === "in_progress"
+                                    ? "in-progress"
+                                    : item.status
+                                }
+                              />
+                              <TaskCardBody>
+                                <TaskCardTitle>{item.title}</TaskCardTitle>
+                                <TaskCardMeta className="flex items-center gap-1.5">
+                                  <TaskCardChannel>#{item.channelSlug}</TaskCardChannel>
+                                  <TaskCardNumber>#{item.number}</TaskCardNumber>
+                                  {ag ? (
+                                    <Badge variant="information" appearance="soft">
+                                      @{ag.handle}
+                                    </Badge>
+                                  ) : item.assigneeId === "me" ? (
+                                    <Badge variant="you" appearance="soft">
+                                      {t("你", "You")}
+                                    </Badge>
+                                  ) : null}
+                                </TaskCardMeta>
+                              </TaskCardBody>
+                            </TaskCardRow>
+                          </TaskCard>
+                        );
+                      })}
+                    </TaskBoardColumnItems>
+                  </TaskBoardColumnPanel>
+                </TaskBoardColumn>
               );
             })}
-          </PanelScrollViewport>
+          </TaskBoardRoot>
+        ) : (
+          filtered.map((item) => {
+            const ag = agents.find((a) => a.id === item.assigneeId);
+            return (
+              <TaskCard
+                key={item.id}
+                className="cursor-pointer"
+                onClick={() => void openTaskInContext(item.id, item.channelId)}
+              >
+                <TaskCardRow>
+                  <TaskCardStatus
+                    status={item.status === "in_progress" ? "in-progress" : item.status}
+                  />
+                  <TaskCardBody>
+                    <TaskCardTitle>{item.title}</TaskCardTitle>
+                    <TaskCardMeta className="flex items-center gap-2">
+                      <TaskCardChannel>#{item.channelSlug}</TaskCardChannel>
+                      <TaskCardNumber>#{item.number}</TaskCardNumber>
+                      <Badge variant="default" appearance="outline">
+                        {item.status}
+                      </Badge>
+                      {ag ? (
+                        <Badge variant="information" appearance="soft">
+                          @{ag.handle}
+                        </Badge>
+                      ) : null}
+                    </TaskCardMeta>
+                  </TaskCardBody>
+                </TaskCardRow>
+              </TaskCard>
+            );
+          })
         )}
       </TasksPanelViewport>
     </TasksPanelRoot>
