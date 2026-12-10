@@ -73,6 +73,8 @@ export function createMainWindow(): BrowserWindow {
               let uninvitedMentionBlocked = false;
               let i18nSwitchOk = false;
               let pixelAvatarRendered = false;
+              let headerAligned = false;
+              let headerCenterDelta = 99;
               let agentsAfterDelete = -1;
               let mediaProtocolOk = false;
               let threadPanelWidth = 0;
@@ -129,6 +131,23 @@ export function createMainWindow(): BrowserWindow {
                   bodyMd: "Checking thread panel and profile panel @me",
                 });
                 await sleep(120);
+
+                const msgHdr = document.querySelector('[data-slot="message-item-header"]');
+                if (msgHdr) {
+                  const senderBtn = msgHdr.querySelector(
+                    '[data-slot="message-item-sender-button"]',
+                  );
+                  const badgeEl = msgHdr.querySelector('[data-slot="badge"]');
+                  if (senderBtn && badgeEl) {
+                    const sr = senderBtn.getBoundingClientRect();
+                    const br = badgeEl.getBoundingClientRect();
+                    headerCenterDelta =
+                      Math.round(
+                        Math.abs(sr.top + sr.height / 2 - (br.top + br.height / 2)) * 10,
+                      ) / 10;
+                    headerAligned = headerCenterDelta <= 1.5;
+                  }
+                }
 
                 const replyBtn = document.querySelector('[data-testid="reply-in-thread"]');
                 if (replyBtn) {
@@ -229,6 +248,7 @@ export function createMainWindow(): BrowserWindow {
                   uninvitedMentionBlocked &&
                   i18nSwitchOk &&
                   pixelAvatarRendered &&
+                  headerAligned &&
                   threadPanelWidth > 250 &&
                   profilePanelWidth > 250 &&
                   agentsAfterDelete === 0,
@@ -245,6 +265,8 @@ export function createMainWindow(): BrowserWindow {
                 uninvitedMentionBlocked,
                 i18nSwitchOk,
                 pixelAvatarRendered,
+                headerAligned,
+                headerCenterDelta,
                 threadPanelWidth,
                 profilePanelWidth,
                 agentsAfterDelete,

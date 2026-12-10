@@ -843,34 +843,34 @@ export function ChannelMembersDialog() {
           <DialogClose />
         </DialogHeader>
         <DialogBody className="space-y-3">
-          <div className="flex items-center justify-between">
-            <TextSans size="small" variant="note">
-              {t(
-                "只有加入该频道的 Agent 才能在此频道被 @唤醒：",
-                "Only Agents invited to this channel can be @mentioned and woken here:",
-              )}
-            </TextSans>
-            <Button
-              size="xs"
-              variant="outline"
-              onClick={() => {
-                setChannelId(null);
-                setCreateAgentOpen(true);
-              }}
-            >
-              <Plus className="mr-1 size-3.5" />
-              {t("新建 Agent", "New Agent")}
-            </Button>
-          </div>
+          <TextSans size="small" variant="note">
+            {t(
+              "只有加入该频道的 Agent 才能在此频道被 @唤醒：",
+              "Only Agents invited to this channel can be @mentioned and woken here:",
+            )}
+          </TextSans>
 
           {agents.length === 0 ? (
-            <div className="rounded-lg border border-line-seam py-8 text-center">
+            <div className="space-y-3 rounded-lg border border-line-seam py-8 text-center">
               <TextSans size="small" variant="note">
                 {t(
-                  "还没有创建本地 Agent，请先点击右上角「新建 Agent」",
-                  "No local Agents yet. Click \"New Agent\" above to create one.",
+                  "还没有创建本地 Agent",
+                  "No local Agents created yet.",
                 )}
               </TextSans>
+              <div>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={() => {
+                    setChannelId(null);
+                    setCreateAgentOpen(true);
+                  }}
+                >
+                  <Plus className="mr-1 size-3.5" />
+                  {t("创建第一个 Agent", "Create first Agent")}
+                </Button>
+              </div>
             </div>
           ) : (
             <ScrollArea className="max-h-80" contentClassName="space-y-2">

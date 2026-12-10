@@ -40,7 +40,6 @@ export function ChannelView() {
   const channels = useWorkspaceStore((s) => s.channels);
   const agents = useWorkspaceStore((s) => s.agents);
   const messagesByChannel = useWorkspaceStore((s) => s.messagesByChannel);
-  const workingByChannel = useWorkspaceStore((s) => s.workingByChannel);
   const allLiveStreams = useWorkspaceStore((s) => s.liveStreams);
   const rightColumn = useWorkspaceStore((s) => s.rightColumn);
   const composerAsTask = useWorkspaceStore((s) => s.composerAsTask);
@@ -64,7 +63,6 @@ export function ChannelView() {
 
   const channel = channels.find((c) => c.id === activeChannelId) ?? null;
   const messages = activeChannelId ? (messagesByChannel[activeChannelId] ?? []) : [];
-  const workingIds = activeChannelId ? (workingByChannel[activeChannelId] ?? []) : [];
   const liveStreams = activeChannelId
     ? allLiveStreams.filter(
         (st) =>
@@ -170,16 +168,7 @@ export function ChannelView() {
         </PanelHeaderContent>
 
         <PanelActions className="app-no-drag">
-          {agents.length === 0 ? (
-            <Button
-              variant="primary"
-              size="xs"
-              onClick={() => setCreateAgentOpen(true)}
-            >
-              <Bot className="mr-1 size-3.5" />
-              {t("添加 Agent", "Add Agent")}
-            </Button>
-          ) : !dmAgent ? (
+          {!dmAgent && agents.length > 0 ? (
             <Button
               variant="outline"
               size="xs"
@@ -346,13 +335,9 @@ export function ChannelView() {
                     )
             }
             agents={channelAgents}
-            workingAgentIds={workingIds}
             allowCreateAsTask
             asTask={composerAsTask}
             onToggleAsTask={setComposerAsTask}
-            onOpenAgent={(agentId) => {
-              void openAgentProfile(agentId);
-            }}
             onSend={async (bodyMd, createTask, attachments) => {
               await window.raftLocal.sendMessage({
                 channelId: channel.id,

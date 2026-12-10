@@ -4,11 +4,9 @@ import {
   Bot,
   Hash,
   ListTodo,
-  Pencil,
   Plus,
   Search,
   Settings,
-  Trash2,
 } from "lucide-react";
 import { ArtifactIcon, MessageIcon } from "@botiverse/ricons";
 import {
@@ -62,7 +60,6 @@ export function WorkspaceTopBar() {
   const agents = useWorkspaceStore((s) => s.agents);
   const setDestination = useWorkspaceStore((s) => s.setDestination);
   const setSearchOpen = useWorkspaceStore((s) => s.setSearchOpen);
-  const setCreateAgentOpen = useWorkspaceStore((s) => s.setCreateAgentOpen);
   const { t } = useI18n();
 
   const workingCount = agents.filter((a) => a.status === "working").length;
@@ -102,15 +99,6 @@ export function WorkspaceTopBar() {
             {t(`${String(workingCount)} 运行中`, `${String(workingCount)} working`)}
           </Badge>
         ) : null}
-        <Button
-          variant="on-frame"
-          size="sm"
-          className="app-no-drag"
-          onClick={() => setCreateAgentOpen(true)}
-        >
-          <Plus className="mr-1 size-3.5" />
-          Agent
-        </Button>
       </WebTopBarEnd>
     </WebTopBarRoot>
   );
@@ -215,11 +203,7 @@ export function ChatSidebar() {
   const workingByChannel = useWorkspaceStore((s) => s.workingByChannel);
   const selectChannel = useWorkspaceStore((s) => s.selectChannel);
   const setCreateChannelOpen = useWorkspaceStore((s) => s.setCreateChannelOpen);
-  const setEditingChannelId = useWorkspaceStore((s) => s.setEditingChannelId);
-  const setDeletingChannelId = useWorkspaceStore((s) => s.setDeletingChannelId);
   const setCreateAgentOpen = useWorkspaceStore((s) => s.setCreateAgentOpen);
-  const setEditingAgentId = useWorkspaceStore((s) => s.setEditingAgentId);
-  const setDeletingAgentId = useWorkspaceStore((s) => s.setDeletingAgentId);
   const { t } = useI18n();
 
   const publicChannels = channels.filter((c) => c.kind === "channel");
@@ -231,17 +215,6 @@ export function ChatSidebar() {
     <SidebarRoot className="h-full">
       <SidebarHeader>
         <SidebarHeaderTitle>{t("对话", "Chat")}</SidebarHeaderTitle>
-        <div className="flex items-center gap-1">
-          <Button
-            variant="ghost"
-            size="icon-md"
-            title={t("新建频道", "New channel")}
-            aria-label={t("新建频道", "New channel")}
-            onClick={() => setCreateChannelOpen(true)}
-          >
-            <Plus className="size-4" />
-          </Button>
-        </div>
       </SidebarHeader>
 
       <SidebarBody className="min-h-0 flex-1">
@@ -251,78 +224,47 @@ export function ChatSidebar() {
               <SidebarGroupLabel>{t("频道", "Channels")}</SidebarGroupLabel>
               <Button
                 variant="ghost"
-                size="xs"
+                size="icon-sm"
+                title={t("新建频道", "New channel")}
+                aria-label={t("新建频道", "New channel")}
                 onClick={() => setCreateChannelOpen(true)}
               >
-                {t("+ 频道", "+ Channel")}
+                <Plus className="size-3.5" />
               </Button>
             </div>
 
             {publicChannels.map((ch) => {
               const active = ch.id === activeChannelId;
               const isWorking = (workingByChannel[ch.id]?.length ?? 0) > 0;
-              const isGeneral = ch.id === "ch_general" || ch.slug === "general";
               return (
-                <div key={ch.id} className="group relative flex items-center">
-                  <SidebarItem
-                    active={active}
-                    className={isGeneral ? "flex-1 pr-8" : "flex-1 pr-14"}
-                    onClick={() => {
-                      void selectChannel(ch.id);
-                    }}
-                  >
-                    <SidebarItemChannelIcon>
-                      <Hash className="size-4" />
-                    </SidebarItemChannelIcon>
-                    <SidebarItemContent>
-                      <SidebarItemTitle>{ch.slug}</SidebarItemTitle>
-                    </SidebarItemContent>
-                    <SidebarItemAside className="flex items-center gap-1 group-hover:opacity-0">
-                      {isWorking ? <Status presence="busy" size="xs" /> : null}
-                      {ch.mentionCount > 0 ? (
-                        <SidebarItemIndicator>@</SidebarItemIndicator>
-                      ) : null}
-                      {ch.unreadCount > 0 ? (
-                        <SidebarItemCount>{ch.unreadCount}</SidebarItemCount>
-                      ) : null}
-                    </SidebarItemAside>
-                  </SidebarItem>
-
-                  <div className="pointer-events-none absolute right-2 flex items-center gap-0.5 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100">
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      title={t(`编辑 #${ch.slug}`, `Edit #${ch.slug}`)}
-                      aria-label={t(`编辑 #${ch.slug}`, `Edit #${ch.slug}`)}
-                      onClick={() => setEditingChannelId(ch.id)}
-                    >
-                      <Pencil className="size-3.5" />
-                    </Button>
-                    {!isGeneral ? (
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        title={t(`删除 #${ch.slug}`, `Delete #${ch.slug}`)}
-                        aria-label={t(`删除 #${ch.slug}`, `Delete #${ch.slug}`)}
-                        onClick={() => setDeletingChannelId(ch.id)}
-                      >
-                        <Trash2 className="size-3.5" />
-                      </Button>
+                <SidebarItem
+                  key={ch.id}
+                  active={active}
+                  onClick={() => {
+                    void selectChannel(ch.id);
+                  }}
+                >
+                  <SidebarItemChannelIcon>
+                    <Hash className="size-4" />
+                  </SidebarItemChannelIcon>
+                  <SidebarItemContent>
+                    <SidebarItemTitle>{ch.slug}</SidebarItemTitle>
+                  </SidebarItemContent>
+                  <SidebarItemAside className="flex items-center gap-1">
+                    {isWorking ? <Status presence="busy" size="xs" /> : null}
+                    {ch.mentionCount > 0 ? (
+                      <SidebarItemIndicator>@</SidebarItemIndicator>
                     ) : null}
-                  </div>
-                </div>
+                    {ch.unreadCount > 0 ? (
+                      <SidebarItemCount>{ch.unreadCount}</SidebarItemCount>
+                    ) : null}
+                  </SidebarItemAside>
+                </SidebarItem>
               );
             })}
 
             <div className="mt-4 flex items-center justify-between px-2">
               <SidebarGroupLabel>{t("本地 Agent", "Local Agents")}</SidebarGroupLabel>
-              <Button
-                variant="ghost"
-                size="xs"
-                onClick={() => setCreateAgentOpen(true)}
-              >
-                + Agent
-              </Button>
             </div>
 
             {agents.length === 0 ? (
@@ -342,61 +284,38 @@ export function ChatSidebar() {
                 const dm = dmChannels.find((c) => c.dmAgentId === agent.id);
                 const active = Boolean(dm && dm.id === activeChannelId);
                 return (
-                  <div key={agent.id} className="group relative flex items-center">
-                    <SidebarItem
-                      active={active}
-                      className="flex-1 pr-14"
-                      onClick={() => {
-                        if (dm) {
-                          void selectChannel(dm.id);
-                        } else {
-                          void window.raftLocal.openDm(agent.id).then((ch) => {
-                            void selectChannel(ch.id);
-                          });
-                        }
-                      }}
-                    >
-                      <SidebarItemIcon>
-                        <ActorAvatar
-                          actorId={agent.id}
-                          agents={agents}
-                          size="xs"
-                          showPresence
-                        />
-                      </SidebarItemIcon>
-                      <SidebarItemContent>
-                        <SidebarItemTitle>
-                          {agent.name} (@{agent.handle})
-                        </SidebarItemTitle>
-                      </SidebarItemContent>
-                      <SidebarItemAside className="flex items-center gap-1 group-hover:opacity-0">
-                        {dm && dm.unreadCount > 0 ? (
-                          <SidebarItemCount>{dm.unreadCount}</SidebarItemCount>
-                        ) : null}
-                      </SidebarItemAside>
-                    </SidebarItem>
-
-                    <div className="pointer-events-none absolute right-2 flex items-center gap-0.5 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100">
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        title={t(`编辑 @${agent.handle}`, `Edit @${agent.handle}`)}
-                        aria-label={t(`编辑 @${agent.handle}`, `Edit @${agent.handle}`)}
-                        onClick={() => setEditingAgentId(agent.id)}
-                      >
-                        <Pencil className="size-3.5" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        title={t(`删除 @${agent.handle}`, `Delete @${agent.handle}`)}
-                        aria-label={t(`删除 @${agent.handle}`, `Delete @${agent.handle}`)}
-                        onClick={() => setDeletingAgentId(agent.id)}
-                      >
-                        <Trash2 className="size-3.5" />
-                      </Button>
-                    </div>
-                  </div>
+                  <SidebarItem
+                    key={agent.id}
+                    active={active}
+                    onClick={() => {
+                      if (dm) {
+                        void selectChannel(dm.id);
+                      } else {
+                        void window.raftLocal.openDm(agent.id).then((ch) => {
+                          void selectChannel(ch.id);
+                        });
+                      }
+                    }}
+                  >
+                    <SidebarItemIcon>
+                      <ActorAvatar
+                        actorId={agent.id}
+                        agents={agents}
+                        size="xs"
+                        showPresence
+                      />
+                    </SidebarItemIcon>
+                    <SidebarItemContent>
+                      <SidebarItemTitle>
+                        {agent.name} (@{agent.handle})
+                      </SidebarItemTitle>
+                    </SidebarItemContent>
+                    <SidebarItemAside className="flex items-center gap-1">
+                      {dm && dm.unreadCount > 0 ? (
+                        <SidebarItemCount>{dm.unreadCount}</SidebarItemCount>
+                      ) : null}
+                    </SidebarItemAside>
+                  </SidebarItem>
                 );
               })
             )}

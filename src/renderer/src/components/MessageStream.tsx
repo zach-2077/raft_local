@@ -205,8 +205,8 @@ export function MessageStream({
               </MessageItemGutter>
 
               <MessageItemContent>
-                <MessageItemHeader>
-                  <MessageItemSenderGroup>
+                <MessageItemHeader className="items-center py-0.5">
+                  <MessageItemSenderGroup className="items-center">
                     <MessageItemSenderButton
                       onClick={() => {
                         if (agent && onOpenAgent) onOpenAgent(agent.id);
@@ -222,7 +222,7 @@ export function MessageStream({
                       ) : (
                         <>
                           <Badge variant="default" appearance="soft">
-                            <Bot className="mr-1 inline size-3" />
+                            <Bot className="size-3" />
                             Agent
                           </Badge>
                           {agent ? (
@@ -605,8 +605,8 @@ export function MessageStream({
             </MessageItemGutter>
 
             <MessageItemContent>
-              <MessageItemHeader>
-                <MessageItemSenderGroup>
+              <MessageItemHeader className="items-center py-0.5">
+                <MessageItemSenderGroup className="items-center">
                   <MessageItemSenderButton
                     onClick={() => {
                       if (agent && onOpenAgent) onOpenAgent(agent.id);
@@ -616,7 +616,7 @@ export function MessageStream({
                   </MessageItemSenderButton>
                   <MessageItemSenderBadges>
                     <Badge variant="busy" appearance="soft">
-                      <Spinner className="mr-1 inline size-3" />
+                      <Spinner />
                       {t("实时生成中", "Generating")}
                     </Badge>
                     {agent ? (
@@ -630,9 +630,11 @@ export function MessageStream({
                 <Button
                   size="compact"
                   variant="danger-outline"
-                  onClick={() => void window.raftLocal.stopAgent(stream.agentId)}
+                  onClick={() =>
+                    void window.raftLocal.stopAgent(stream.agentId, stream.channelId)
+                  }
                 >
-                  <Square className="mr-1 size-2.5" />
+                  <Square className="size-2.5" />
                   {t("停止", "Stop")}
                 </Button>
               </MessageItemHeader>

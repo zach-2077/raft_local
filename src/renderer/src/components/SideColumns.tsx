@@ -108,7 +108,6 @@ const ARTIFACT_PORTHOLE_CONFIG = presets.artifact({
 const DEFAULT_GENERAL_ZH_DESC = "你与本地 Agent 团队的默认协作频道";
 
 const EMPTY_MESSAGES: ChatMessage[] = [];
-const EMPTY_IDS: string[] = [];
 const EMPTY_STEPS: AgentActivityStep[] = [];
 
 const NEXT_STATUS: Record<TaskStatus, TaskStatus> = {
@@ -153,9 +152,6 @@ function ThreadColumn({ rootMessageId }: { rootMessageId: string }) {
     (s) => s.threadMessagesByRoot[rootMessageId] ?? EMPTY_MESSAGES,
   );
   const allLiveStreams = useWorkspaceStore((s) => s.liveStreams);
-  const workingIds = useWorkspaceStore((s) =>
-    s.activeChannelId ? (s.workingByChannel[s.activeChannelId] ?? EMPTY_IDS) : EMPTY_IDS,
-  );
   const setRightColumn = useWorkspaceStore((s) => s.setRightColumn);
   const openAgentProfile = useWorkspaceStore((s) => s.openAgentProfile);
   const openArtifact = useWorkspaceStore((s) => s.openArtifact);
@@ -242,8 +238,6 @@ function ThreadColumn({ rootMessageId }: { rootMessageId: string }) {
                 : t("在线程中回复…", "Reply in thread…")
             }
             agents={channelAgents}
-            workingAgentIds={workingIds}
-            onOpenAgent={(id) => void openAgentProfile(id)}
             onSend={async (bodyMd, _asTask, attachments) => {
               await window.raftLocal.sendMessage({
                 channelId: activeChannelId,
@@ -596,7 +590,6 @@ function TaskDetailColumn({ taskId }: { taskId: string }) {
             `Discuss task ${task.ref} (wakes the assigned channel Agent)…`,
           )}
           agents={channelAgents}
-          onOpenAgent={(id) => void openAgentProfile(id)}
           onSend={async (bodyMd, _asTask, attachments) => {
             await window.raftLocal.sendMessage({
               channelId: task.channelId,
@@ -1093,14 +1086,15 @@ function AgentProfileColumn({ agentId }: { agentId: string }) {
           >
             <MessageSquare className="size-4" />
           </PanelAction>
-          <PanelAction
-            aria-label={t("停止 Agent", "Stop Agent")}
-            title={t("停止当前回合", "Stop current turn")}
-            disabled={agent.status !== "working"}
-            onClick={() => void window.raftLocal.stopAgent(agent.id)}
-          >
-            <Square className="size-4" />
-          </PanelAction>
+          {agent.status === "working" ? (
+            <PanelAction
+              aria-label={t("停止 Agent", "Stop Agent")}
+              title={t("停止当前回合", "Stop current turn")}
+              onClick={() => void window.raftLocal.stopAgent(agent.id)}
+            >
+              <Square className="size-4" />
+            </PanelAction>
+          ) : null}
           <PanelAction
             aria-label={t("重置全部频道会话", "Reset all channel sessions")}
             title={t(
@@ -1784,8 +1778,6 @@ function ChannelDetailsColumn() {
   const channels = useWorkspaceStore((s) => s.channels);
   const agents = useWorkspaceStore((s) => s.agents);
   const setRightColumn = useWorkspaceStore((s) => s.setRightColumn);
-  const setCreateAgentOpen = useWorkspaceStore((s) => s.setCreateAgentOpen);
-  const setEditingAgentId = useWorkspaceStore((s) => s.setEditingAgentId);
   const setEditingChannelId = useWorkspaceStore((s) => s.setEditingChannelId);
   const setDeletingChannelId = useWorkspaceStore((s) => s.setDeletingChannelId);
   const { t } = useI18n();
@@ -1861,18 +1853,9 @@ function ChannelDetailsColumn() {
           </div>
 
           <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <TextMono size="meta" variant="note">
-                {t("频道内的 Agent 成员", "Channel Agent members")}
-              </TextMono>
-              <Button
-                size="xs"
-                variant="ghost"
-                onClick={() => setCreateAgentOpen(true)}
-              >
-                {t("+ 新建 Agent", "+ New Agent")}
-              </Button>
-            </div>
+            <TextMono size="meta" variant="note">
+              {t("频道内的 Agent 成员", "Channel Agent members")}
+            </TextMono>
 
             {agents.length === 0 ? (
               <TextSans size="small" variant="note">
@@ -1901,15 +1884,6 @@ function ChannelDetailsColumn() {
                         </TextMono>
                       </div>
                     </label>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      title={t(`编辑 @${ag.handle}`, `Edit @${ag.handle}`)}
-                      aria-label={t(`编辑 @${ag.handle}`, `Edit @${ag.handle}`)}
-                      onClick={() => setEditingAgentId(ag.id)}
-                    >
-                      <Pencil className="size-3.5" />
-                    </Button>
                   </div>
                 );
               })

@@ -27,8 +27,6 @@ import {
   ComposerSuggestionOption,
   ComposerSuggestionTitle,
   ComposerToolbar,
-  Status,
-  TextSans,
   useComposerSuggestions,
 } from "@botiverse/raft-ui";
 import {
@@ -37,7 +35,6 @@ import {
   ListTodo,
   Paperclip,
   SendHorizontal,
-  Square,
   X,
 } from "lucide-react";
 import { detectMentionTrigger, filterMentionAgents } from "@shared/mentions";
@@ -54,16 +51,13 @@ function formatBytes(bytes: number): string {
 export function ChatComposer({
   placeholder,
   agents,
-  workingAgentIds = [],
   allowCreateAsTask = false,
   asTask = false,
   onToggleAsTask,
   onSend,
-  onOpenAgent,
 }: {
   placeholder: string;
   agents: AgentProfile[];
-  workingAgentIds?: string[];
   allowCreateAsTask?: boolean;
   asTask?: boolean;
   onToggleAsTask?: (val: boolean) => void;
@@ -72,7 +66,6 @@ export function ChatComposer({
     asTask: boolean,
     attachments: MessageAttachmentItem[],
   ) => Promise<void>;
-  onOpenAgent?: (agentId: string) => void;
 }) {
   const [text, setText] = useState("");
   const [attachments, setAttachments] = useState<MessageAttachmentItem[]>([]);
@@ -80,7 +73,7 @@ export function ChatComposer({
   const [dragging, setDragging] = useState(false);
   const dragDepthRef = useRef(0);
   const composerBoxRef = useRef<HTMLDivElement | null>(null);
-  const { isZh, t } = useI18n();
+  const { t } = useI18n();
 
   const suggestions = useComposerSuggestions<AgentProfile>({
     value: text,
@@ -89,10 +82,6 @@ export function ChatComposer({
     getItems: (match) => filterMentionAgents(agents, match.query),
     getItemText: (item) => `@${item.handle} `,
   });
-
-  const workingAgents = workingAgentIds
-    .map((id) => agents.find((a) => a.id === id))
-    .filter((a): a is AgentProfile => Boolean(a));
 
   const ingestFileList = async (files: FileList | File[]) => {
     const arr = Array.from(files);
@@ -162,10 +151,6 @@ export function ChatComposer({
     }
   };
 
-  const workingListText = workingAgents
-    .map((a) => `@${a.handle}`)
-    .join(isZh ? "、" : ", ");
-
   return (
     <div
       ref={composerBoxRef}
@@ -198,40 +183,6 @@ export function ChatComposer({
         }
       }}
     >
-      {workingAgents.length > 0 ? (
-        <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 px-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <Status presence="busy" size="sm" />
-            <TextSans size="small" variant="note">
-              {t(`${workingListText} 正在工作…`, `${workingListText} working…`)}
-            </TextSans>
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {workingAgents.map((a) => (
-              <div key={a.id} className="flex items-center gap-1">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="xs"
-                  onClick={() => onOpenAgent?.(a.id)}
-                >
-                  {t("查看步骤", "View steps")}
-                </Button>
-                <Button
-                  type="button"
-                  variant="danger-outline"
-                  size="xs"
-                  onClick={() => void window.raftLocal.stopAgent(a.id)}
-                >
-                  <Square className="mr-1 size-3" />
-                  {t(`停止 @${a.handle}`, `Stop @${a.handle}`)}
-                </Button>
-              </div>
-            ))}
-          </div>
-        </div>
-      ) : null}
-
       {suggestions.open ? (
         <ComposerSuggestionList
           anchor={composerBoxRef}
