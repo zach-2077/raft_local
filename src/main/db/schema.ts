@@ -1,0 +1,172 @@
+import type { DatabaseSync } from "node:sqlite";
+
+export const SCHEMA_VERSION = 2;
+
+export function applyMigrations(db: DatabaseSync): void {
+  db.exec(`
+    PRAGMA busy_timeout = 5000;
+    PRAGMA journal_mode = WAL;
+    PRAGMA synchronous = FULL;
+    PRAGMA foreign_keys = ON;
+  `);
+
+  const row = db.prepare("PRAGMA user_version").get() as { user_version?: number } | undefined;
+  const currentVersion = row?.user_version ?? 0;
+
+  if (currentVersion === 0) {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS agents (
+          id TEXT PRIMARY KEY,
+          handle TEXT NOT NULL UNIQUE,
+          name TEXT NOT NULL,
+          avatar_seed TEXT NOT NULL,
+          description TEXT NOT NULL DEFAULT '',
+          runtime_id TEXT NOT NULL,
+          model_id TEXT,
+          effort TEXT,
+          service_tier TEXT,
+          cwd TEXT NOT NULL,
+          system_prompt TEXT NOT NULL DEFAULT '',
+          native_session_id TEXT,
+          status TEXT NOT NULL DEFAULT 'idle',
+          status_detail TEXT,
+          archived_at INTEGER,
+          created_at INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS channels (
+          id TEXT PRIMARY KEY,
+          kind TEXT NOT NULL CHECK (kind IN ('channel', 'dm')),
+          slug TEXT NOT NULL UNIQUE,
+          name TEXT NOT NULL,
+          description TEXT NOT NULL DEFAULT '',
+          dm_agent_id TEXT,
+          announcement_artifact_id TEXT,
+          consecutive_agent_turns INTEGER NOT NULL DEFAULT 0,
+          archived_at INTEGER,
+          created_at INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS channel_members (
+          channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+          actor_id TEXT NOT NULL,
+          last_seen_seq INTEGER NOT NULL DEFAULT 0,
+          muted INTEGER NOT NULL DEFAULT 0,
+          PRIMARY KEY (channel_id, actor_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS messages (
+          seq INTEGER PRIMARY KEY AUTOINCREMENT,
+          id TEXT NOT NULL UNIQUE,
+          channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+          thread_root_id TEXT,
+          task_id TEXT,
+          author_id TEXT NOT NULL,
+          body_md TEXT NOT NULL,
+          mentions_json TEXT NOT NULL DEFAULT '[]',
+          action_card_json TEXT,
+          created_at INTEGER NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_messages_channel_seq ON messages(channel_id, seq);
+        CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages(thread_root_id, seq);
+        CREATE INDEX IF NOT EXISTS idx_messages_task ON messages(task_id, seq);
+
+        CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+          message_id UNINDEXED,
+          channel_id UNINDEXED,
+          body_md,
+          tokenize = 'unicode61'
+        );
+
+        CREATE TRIGGER IF NOT EXISTS trg_messages_ai AFTER INSERT ON messages BEGIN
+          INSERT INTO messages_fts(rowid, message_id, channel_id, body_md)
+          VALUES (new.seq, new.id, new.channel_id, new.body_md);
+        END;
+
+        CREATE TRIGGER IF NOT EXISTS trg_messages_au AFTER UPDATE OF body_md ON messages BEGIN
+          DELETE FROM messages_fts WHERE rowid = old.seq;
+          INSERT INTO messages_fts(rowid, message_id, channel_id, body_md)
+          VALUES (new.seq, new.id, new.channel_id, new.body_md);
+        END;
+
+        CREATE TRIGGER IF NOT EXISTS trg_messages_ad AFTER DELETE ON messages BEGIN
+          DELETE FROM messages_fts WHERE rowid = old.seq;
+        END;
+
+        CREATE TABLE IF NOT EXISTS tasks (
+          id TEXT PRIMARY KEY,
+          channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+          number INTEGER NOT NULL,
+          source_message_id TEXT,
+          title TEXT NOT NULL,
+          description TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'todo',
+          creator_id TEXT NOT NULL,
+          assignee_id TEXT,
+          updated_at INTEGER NOT NULL,
+          created_at INTEGER NOT NULL,
+          UNIQUE (channel_id, number)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_tasks_source_msg ON tasks(source_message_id);
+
+        CREATE TABLE IF NOT EXISTS artifacts (
+          id TEXT PRIMARY KEY,
+          channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+          title TEXT NOT NULL,
+          kind TEXT NOT NULL CHECK (kind IN ('markdown', 'html')),
+          current_version INTEGER NOT NULL DEFAULT 1,
+          created_by TEXT NOT NULL,
+          settled INTEGER NOT NULL DEFAULT 0,
+          updated_at INTEGER NOT NULL,
+          created_at INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS artifact_versions (
+          artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+          version INTEGER NOT NULL,
+          file_path TEXT NOT NULL,
+          content_text TEXT NOT NULL,
+          note TEXT,
+          author_id TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          PRIMARY KEY (artifact_id, version)
+        );
+
+        CREATE TABLE IF NOT EXISTS artifact_comments (
+          id TEXT PRIMARY KEY,
+          artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+          version INTEGER NOT NULL,
+          author_id TEXT NOT NULL,
+          body_md TEXT NOT NULL,
+          created_at INTEGER NOT NULL
+        );
+
+        PRAGMA user_version = ${SCHEMA_VERSION};
+      `);
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+    return;
+  }
+
+  if (currentVersion === 1) {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      db.exec(`
+        ALTER TABLE agents ADD COLUMN effort TEXT;
+        ALTER TABLE agents ADD COLUMN service_tier TEXT;
+        PRAGMA user_version = ${SCHEMA_VERSION};
+      `);
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+}

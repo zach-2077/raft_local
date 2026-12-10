@@ -1,0 +1,425 @@
+import { randomUUID } from "node:crypto";
+import type {
+  AgentProfile,
+  ArtifactDetail,
+  ChatMessage,
+  LoopBreakerCard,
+  TaskItem,
+} from "@shared/models";
+import type { WorkspaceStore } from "../db/store";
+import type { AgentTurnRunner } from "./host";
+
+export const MAX_CONSECUTIVE_AGENT_TURNS = 4;
+
+export interface WakeRouterCallbacks {
+  onMessageAdded(message: ChatMessage): void;
+  onMessageUpdated(message: ChatMessage): void;
+  onWorkingChanged(workingByChannel: Record<string, string[]>): void;
+}
+
+interface WakeJob {
+  agentId: string;
+  channelId: string;
+  threadRootId: string | null;
+  taskId: string | null;
+  artifactId: string | null;
+  reason: "mention" | "dm" | "task_assigned" | "artifact_comment";
+}
+
+export class WakeRouter {
+  readonly #store: WorkspaceStore;
+  readonly #runner: AgentTurnRunner;
+  readonly #callbacks: WakeRouterCallbacks;
+  readonly #agentQueues = new Map<string, Promise<void>>();
+  readonly #workingByChannel = new Map<string, Set<string>>();
+  readonly #repliedTurnIds = new Set<string>();
+
+  #bridgeUrl = "";
+  #bridgeToken = "";
+  #cliBinDir = "";
+  #cliBinPath = "";
+
+  constructor(params: {
+    store: WorkspaceStore;
+    runner: AgentTurnRunner;
+    callbacks: WakeRouterCallbacks;
+  }) {
+    this.#store = params.store;
+    this.#runner = params.runner;
+    this.#callbacks = params.callbacks;
+  }
+
+  configureBridge(params: {
+    bridgeUrl: string;
+    bridgeToken: string;
+    cliBinDir: string;
+    cliBinPath: string;
+  }): void {
+    this.#bridgeUrl = params.bridgeUrl;
+    this.#bridgeToken = params.bridgeToken;
+    this.#cliBinDir = params.cliBinDir;
+    this.#cliBinPath = params.cliBinPath;
+  }
+
+  markTurnRepliedViaCli(turnId: string | null | undefined): void {
+    if (turnId) {
+      this.#repliedTurnIds.add(turnId);
+    }
+  }
+
+  getWorkingByChannel(): Record<string, string[]> {
+    const out: Record<string, string[]> = {};
+    for (const [chId, set] of this.#workingByChannel.entries()) {
+      if (set.size > 0) {
+        out[chId] = [...set];
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Called after any message (from human "me" or an agent) is persisted in SQLite.
+   */
+  handleMessagePosted(message: ChatMessage): void {
+    const channel = this.#store.getChannel(message.channelId);
+    if (!channel) return;
+
+    if (message.authorId === "me") {
+      this.#store.resetConsecutiveAgentTurns(channel.id);
+    }
+
+    // Determine target agents to wake
+    const targetAgents = new Map<string, WakeJob["reason"]>();
+
+    if (channel.kind === "dm" && channel.dmAgentId && message.authorId === "me") {
+      const dmAgent = this.#store.getAgent(channel.dmAgentId);
+      if (dmAgent && !dmAgent.archivedAt) {
+        targetAgents.set(dmAgent.id, "dm");
+      }
+    }
+
+    for (const handle of message.mentions) {
+      if (handle === "me") continue;
+      const agent = this.#store.getAgent(handle);
+      if (agent && !agent.archivedAt && agent.id !== message.authorId) {
+        targetAgents.set(agent.id, "mention");
+      }
+    }
+
+    if (message.taskId && message.authorId === "me") {
+      const task = this.#store.getTask(message.taskId);
+      if (task?.assigneeId && task.assigneeId !== "me") {
+        const assignee = this.#store.getAgent(task.assigneeId);
+        if (assignee && !assignee.archivedAt) {
+          targetAgents.set(assignee.id, "task_assigned");
+        }
+      }
+    }
+
+    if (targetAgents.size === 0) return;
+
+    // Loop-breaker check when an agent tries to wake another agent
+    if (message.authorId !== "me") {
+      const count = this.#store.incrementConsecutiveAgentTurns(channel.id);
+      if (count >= MAX_CONSECUTIVE_AGENT_TURNS) {
+        const pausedHandles = [...targetAgents.keys()]
+          .map((id) => this.#store.getAgent(id)?.handle)
+          .filter((h): h is string => Boolean(h));
+        const card: LoopBreakerCard = {
+          kind: "loop_breaker",
+          pausedMentions: pausedHandles,
+          sourceMessageId: message.id,
+          threadRootId: message.threadRootId,
+          resolved: null,
+        };
+        const noticeMsg = this.#store.appendMessage({
+          channelId: channel.id,
+          authorId: message.authorId,
+          threadRootId: message.threadRootId,
+          taskId: message.taskId,
+          bodyMd: `Agent 之间已连续自动对话 ${String(MAX_CONSECUTIVE_AGENT_TURNS)} 轮，已自动暂停唤醒 ${pausedHandles.map((h) => `@${h}`).join(" ")}。`,
+          actionCard: card,
+        });
+        this.#callbacks.onMessageAdded(noticeMsg);
+        return;
+      }
+    }
+
+    for (const [agentId, reason] of targetAgents.entries()) {
+      this.#enqueue({
+        agentId,
+        channelId: channel.id,
+        threadRootId: message.threadRootId,
+        taskId: message.taskId,
+        artifactId: null,
+        reason,
+      });
+    }
+  }
+
+  handleTaskAssigned(task: TaskItem, actorId: string): void {
+    if (!task.assigneeId || task.assigneeId === "me" || task.assigneeId === actorId) {
+      return;
+    }
+    const agent = this.#store.getAgent(task.assigneeId);
+    if (!agent || agent.archivedAt) return;
+
+    if (actorId === "me") {
+      this.#store.resetConsecutiveAgentTurns(task.channelId);
+    }
+
+    this.#enqueue({
+      agentId: agent.id,
+      channelId: task.channelId,
+      threadRootId: null,
+      taskId: task.id,
+      artifactId: null,
+      reason: "task_assigned",
+    });
+  }
+
+  handleArtifactCommented(artifact: ArtifactDetail, commentAuthorId: string): void {
+    if (artifact.createdBy === "me" || artifact.createdBy === commentAuthorId) {
+      return;
+    }
+    const agent = this.#store.getAgent(artifact.createdBy);
+    if (!agent || agent.archivedAt) return;
+
+    if (commentAuthorId === "me") {
+      this.#store.resetConsecutiveAgentTurns(artifact.channelId);
+    }
+
+    this.#enqueue({
+      agentId: agent.id,
+      channelId: artifact.channelId,
+      threadRootId: null,
+      taskId: null,
+      artifactId: artifact.id,
+      reason: "artifact_comment",
+    });
+  }
+
+  resolveLoopBreaker(messageId: string, decision: "continue" | "stop"): void {
+    const msg = this.#store.getMessage(messageId);
+    if (!msg || msg.actionCard?.kind !== "loop_breaker") return;
+    if (msg.actionCard.resolved !== null) return;
+
+    const updatedCard: LoopBreakerCard = {
+      ...msg.actionCard,
+      resolved: decision === "continue" ? "continued" : "stopped",
+    };
+    const updated = this.#store.updateMessageActionCard(msg.id, updatedCard);
+    this.#callbacks.onMessageUpdated(updated);
+
+    if (decision === "continue") {
+      this.#store.resetConsecutiveAgentTurns(msg.channelId);
+      for (const handle of msg.actionCard.pausedMentions) {
+        const agent = this.#store.getAgent(handle);
+        if (agent && !agent.archivedAt) {
+          this.#enqueue({
+            agentId: agent.id,
+            channelId: msg.channelId,
+            threadRootId: msg.actionCard.threadRootId,
+            taskId: msg.taskId,
+            artifactId: null,
+            reason: "mention",
+          });
+        }
+      }
+    }
+  }
+
+  /** Wait for all currently queued agent turns (helpful in tests and clean shutdown). */
+  async drain(): Promise<void> {
+    await Promise.allSettled([...this.#agentQueues.values()]);
+  }
+
+  #enqueue(job: WakeJob): void {
+    const prev = this.#agentQueues.get(job.agentId) ?? Promise.resolve();
+    const next = prev
+      .catch(() => {})
+      .then(async () => {
+        await this.#executeWake(job);
+      })
+      .finally(() => {
+        if (this.#agentQueues.get(job.agentId) === next) {
+          this.#agentQueues.delete(job.agentId);
+        }
+      });
+    this.#agentQueues.set(job.agentId, next);
+  }
+
+  async #executeWake(job: WakeJob): Promise<void> {
+    const agent = this.#store.getAgent(job.agentId);
+    const channel = this.#store.getChannel(job.channelId);
+    if (!agent || agent.archivedAt || !channel) return;
+
+    const turnId = `turn_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
+    const bridgeFilePath = this.#runner.writeAgentBridgeFile({
+      agentId: agent.id,
+      turnId,
+      bridgeUrl: this.#bridgeUrl,
+      bridgeToken: this.#bridgeToken,
+    });
+
+    const unread = this.#store.getUnreadMessagesForActor(channel.id, agent.id, {
+      threadRootId: job.threadRootId,
+      taskId: job.taskId,
+    });
+    const maxSeqBeforeTurn =
+      unread.length > 0 ? Math.max(...unread.map((m) => m.seq)) : undefined;
+
+    const prompt = this.#buildWakePrompt({
+      agent,
+      channelSlug: channel.slug,
+      channelKind: channel.kind,
+      channelDescription: channel.description,
+      threadRootId: job.threadRootId,
+      taskId: job.taskId,
+      artifactId: job.artifactId,
+      reason: job.reason,
+      unread,
+      bridgeFilePath,
+    });
+
+    this.#setWorking(channel.id, agent.id, true);
+    try {
+      const result = await this.#runner.runTurn({
+        agent,
+        prompt,
+        turnId,
+        bridgeUrl: this.#bridgeUrl,
+        bridgeToken: this.#bridgeToken,
+        cliBinDir: this.#cliBinDir,
+        cliBinPath: this.#cliBinPath,
+      });
+
+      if (maxSeqBeforeTurn !== undefined) {
+        this.#store.markChannelSeen(channel.id, agent.id, maxSeqBeforeTurn);
+      }
+
+      const usedCli = this.#repliedTurnIds.has(turnId);
+      this.#repliedTurnIds.delete(turnId);
+
+      // Fallback: if the agent answered directly in assistant output without calling lraft message send
+      if (!usedCli && !result.aborted && result.text.trim() !== "") {
+        const posted = this.#store.appendMessage({
+          channelId: channel.id,
+          authorId: agent.id,
+          threadRootId: job.threadRootId,
+          taskId: job.taskId,
+          bodyMd: result.text.trim(),
+        });
+        this.#callbacks.onMessageAdded(posted);
+        this.handleMessagePosted(posted);
+      }
+    } finally {
+      this.#setWorking(channel.id, agent.id, false);
+    }
+  }
+
+  #setWorking(channelId: string, agentId: string, working: boolean): void {
+    let set = this.#workingByChannel.get(channelId);
+    if (!set) {
+      set = new Set<string>();
+      this.#workingByChannel.set(channelId, set);
+    }
+    if (working) {
+      set.add(agentId);
+    } else {
+      set.delete(agentId);
+    }
+    this.#callbacks.onWorkingChanged(this.getWorkingByChannel());
+  }
+
+  #authorLabel(authorId: string): string {
+    if (authorId === "me") return "@me (Owner)";
+    const ag = this.#store.getAgent(authorId);
+    return ag ? `@${ag.handle} (${ag.name})` : authorId;
+  }
+
+  #buildWakePrompt(params: {
+    agent: AgentProfile;
+    channelSlug: string;
+    channelKind: "channel" | "dm";
+    channelDescription: string;
+    threadRootId: string | null;
+    taskId: string | null;
+    artifactId: string | null;
+    reason: WakeJob["reason"];
+    unread: ChatMessage[];
+    bridgeFilePath: string;
+  }): string {
+    const cliCmd = `"${this.#cliBinPath}" --bridge "${params.bridgeFilePath}"`;
+    const baseTarget =
+      params.channelKind === "dm"
+        ? `dm:@${params.agent.handle}`
+        : params.threadRootId
+          ? `#${params.channelSlug}:${params.threadRootId}`
+          : `#${params.channelSlug}`;
+
+    const peers = this.#store
+      .listAgents()
+      .filter((a) => a.id !== params.agent.id)
+      .map((a) => `@${a.handle} (${a.name}${a.description ? `: ${a.description}` : ""})`);
+
+    const lines: string[] = [
+      `[RaftLocal Wake Notification]`,
+      `Your identity: @${params.agent.handle} (${params.agent.name})`,
+      params.agent.description ? `Your role: ${params.agent.description}` : "",
+      params.agent.systemPrompt ? `Custom instructions: ${params.agent.systemPrompt}` : "",
+      `Working directory: ${params.agent.cwd}`,
+      `Target conversation: ${baseTarget}${params.channelDescription ? ` (${params.channelDescription})` : ""}`,
+      peers.length > 0 ? `Peer agents in workspace: ${peers.join(", ")}` : "",
+      "",
+    ].filter(Boolean);
+
+    if (params.taskId) {
+      const task = this.#store.getTask(params.taskId);
+      if (task) {
+        lines.push(
+          `Assigned Task ${task.ref}: ${task.title} [status=${task.status}]`,
+          task.description ? `Task details: ${task.description}` : "",
+          "",
+        );
+      }
+    }
+
+    if (params.artifactId) {
+      const art = this.#store.getArtifact(params.artifactId);
+      if (art) {
+        const recentComments = art.comments.slice(-5);
+        lines.push(
+          `Artifact feedback on "${art.title}" (id=${art.id}, current=v${String(art.currentVersion)}, kind=${art.kind}):`,
+          ...recentComments.map(
+            (c) => `  - ${this.#authorLabel(c.authorId)} on v${String(c.version)}: ${c.bodyMd}`,
+          ),
+          `Publish an updated revision with: ${cliCmd} artifact publish --target "#${params.channelSlug}" --id "${art.id}" --title "${art.title}" --file <path> --note "what changed"`,
+          "",
+        );
+      }
+    }
+
+    lines.push("Unread / recent messages:");
+    for (const m of params.unread) {
+      lines.push(`[msg=${m.id.slice(0, 10)}] ${this.#authorLabel(m.authorId)}:`);
+      lines.push(m.bodyMd);
+      lines.push("---");
+    }
+
+    lines.push(
+      "",
+      "How to respond & collaborate via RaftLocal CLI:",
+      `- Send your reply to this conversation:`,
+      `  ${cliCmd} message send --target "${baseTarget}" <<'RAFTMSG'`,
+      `  <your markdown reply; mention a peer like @peer-handle only when handing off work>`,
+      `  RAFTMSG`,
+      `- Read more context: ${cliCmd} message read --target "${baseTarget}" --limit 30`,
+      `- Manage tasks: ${cliCmd} task list --channel "#${params.channelSlug}" | ${cliCmd} task create --target "#${params.channelSlug}" --title "..." | ${cliCmd} task update --ref "#${params.channelSlug}:#1" --status in_progress`,
+      `- Publish HTML/Markdown artifact: ${cliCmd} artifact publish --target "#${params.channelSlug}" --title "..." --file <path>`,
+      `- Manage background dev servers: ${cliCmd} proc start --name dev -- <cmd> | ${cliCmd} proc list | ${cliCmd} proc stop --name dev`,
+    );
+
+    return lines.join("\n");
+  }
+}

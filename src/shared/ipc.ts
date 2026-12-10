@@ -1,0 +1,139 @@
+import type {
+  ActivityFeedEntry,
+  AgentActivityStep,
+  AgentProfile,
+  ArtifactDetail,
+  ArtifactItem,
+  ArtifactKind,
+  ChannelInfo,
+  ChatMessage,
+  ManagedProcInfo,
+  RuntimeAvailability,
+  RuntimeModelCatalog,
+  SearchHit,
+  TaskItem,
+  TaskStatus,
+  WorkspaceSnapshot,
+} from "./models";
+
+export interface CreateAgentInput {
+  handle: string;
+  name: string;
+  description?: string;
+  runtimeId: string;
+  modelId?: string | null;
+  effort?: string | null;
+  serviceTier?: string | null;
+  cwd?: string;
+  systemPrompt?: string;
+}
+
+export interface UpdateAgentInput {
+  id: string;
+  handle?: string;
+  name?: string;
+  description?: string;
+  runtimeId?: string;
+  modelId?: string | null;
+  effort?: string | null;
+  serviceTier?: string | null;
+  cwd?: string;
+  systemPrompt?: string;
+}
+
+export interface CreateChannelInput {
+  slug: string;
+  name: string;
+  description?: string;
+  memberAgentIds?: string[];
+}
+
+export interface SendMessageInput {
+  channelId: string;
+  bodyMd: string;
+  threadRootId?: string | null;
+  taskId?: string | null;
+  createTask?: boolean;
+}
+
+export interface CreateTaskInput {
+  channelId: string;
+  title: string;
+  description?: string;
+  sourceMessageId?: string | null;
+  assigneeId?: string | null;
+}
+
+export interface UpdateTaskInput {
+  taskId: string;
+  title?: string;
+  description?: string;
+  status?: TaskStatus;
+  assigneeId?: string | null;
+}
+
+export interface PublishArtifactInput {
+  channelId: string;
+  artifactId?: string | null;
+  title: string;
+  kind: ArtifactKind;
+  contentText: string;
+  note?: string | null;
+}
+
+export interface CommentArtifactInput {
+  artifactId: string;
+  bodyMd: string;
+}
+
+export type WorkspacePushEvent =
+  | { type: "snapshot"; snapshot: WorkspaceSnapshot }
+  | { type: "message_added"; message: ChatMessage }
+  | { type: "message_updated"; message: ChatMessage }
+  | { type: "agent_updated"; agent: AgentProfile }
+  | { type: "agent_step"; step: AgentActivityStep }
+  | { type: "working_changed"; workingByChannel: Record<string, string[]> }
+  | { type: "task_updated"; task: TaskItem }
+  | { type: "artifact_updated"; artifact: ArtifactItem }
+  | { type: "procs_updated"; procs: ManagedProcInfo[] };
+
+export interface RaftLocalApi {
+  getSnapshot(): Promise<WorkspaceSnapshot>;
+  refreshRuntimes(): Promise<RuntimeAvailability[]>;
+  listRuntimeModels(runtimeId: string, cwd?: string): Promise<RuntimeModelCatalog>;
+  pickDirectory(): Promise<string | null>;
+
+  createAgent(input: CreateAgentInput): Promise<AgentProfile>;
+  updateAgent(input: UpdateAgentInput): Promise<AgentProfile>;
+  stopAgent(agentId: string): Promise<void>;
+  resetAgentSession(agentId: string): Promise<AgentProfile>;
+  deleteAgent(agentId: string): Promise<void>;
+  archiveAgent(agentId: string): Promise<void>;
+  getAgentSteps(agentId: string): Promise<AgentActivityStep[]>;
+
+  createChannel(input: CreateChannelInput): Promise<ChannelInfo>;
+  openDm(agentId: string): Promise<ChannelInfo>;
+  setChannelMembers(channelId: string, agentIds: string[]): Promise<ChannelInfo>;
+  markChannelRead(channelId: string): Promise<void>;
+
+  listMessages(channelId: string, opts?: { threadRootId?: string | null; taskId?: string | null }): Promise<ChatMessage[]>;
+  sendMessage(input: SendMessageInput): Promise<ChatMessage>;
+  resolveLoopBreaker(messageId: string, decision: "continue" | "stop"): Promise<void>;
+
+  listTasks(channelId?: string | null): Promise<TaskItem[]>;
+  createTask(input: CreateTaskInput): Promise<TaskItem>;
+  updateTask(input: UpdateTaskInput): Promise<TaskItem>;
+
+  listArtifacts(channelId?: string | null): Promise<ArtifactItem[]>;
+  getArtifact(artifactId: string): Promise<ArtifactDetail>;
+  publishArtifact(input: PublishArtifactInput): Promise<ArtifactDetail>;
+  commentArtifact(input: CommentArtifactInput): Promise<ArtifactDetail>;
+
+  getActivityFeed(): Promise<ActivityFeedEntry[]>;
+  markAllActivityRead(): Promise<void>;
+  searchMessages(query: string, channelId?: string | null): Promise<SearchHit[]>;
+
+  stopProc(procId: string): Promise<void>;
+
+  subscribe(listener: (event: WorkspacePushEvent) => void): () => void;
+}

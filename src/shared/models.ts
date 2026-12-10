@@ -1,0 +1,250 @@
+export const SUPPORTED_RUNTIME_IDS = [
+  "claude",
+  "cursor",
+  "codex",
+  "antigravity",
+  "pi",
+] as const;
+
+export const DEFAULT_AGENT_CWD_TEMPLATE = "~/.raft_local/agent/{agent_id}";
+
+export type SupportedRuntimeId = (typeof SUPPORTED_RUNTIME_IDS)[number];
+
+export type ActorId = "me" | string;
+
+export type AgentRunStatus = "idle" | "working" | "stuck" | "stopped" | "error";
+
+export interface AgentProfile {
+  id: string;
+  handle: string;
+  name: string;
+  avatarSeed: string;
+  description: string;
+  runtimeId: string;
+  modelId: string | null;
+  effort: string | null;
+  serviceTier: string | null;
+  cwd: string;
+  systemPrompt: string;
+  nativeSessionId: string | null;
+  status: AgentRunStatus;
+  statusDetail: string | null;
+  archivedAt: number | null;
+  createdAt: number;
+}
+
+export type ChannelKind = "channel" | "dm";
+
+export interface ChannelInfo {
+  id: string;
+  kind: ChannelKind;
+  slug: string;
+  name: string;
+  description: string;
+  dmAgentId: string | null;
+  announcementArtifactId: string | null;
+  consecutiveAgentTurns: number;
+  unreadCount: number;
+  mentionCount: number;
+  lastMessagePreview: string | null;
+  lastMessageAt: number | null;
+  memberIds: ActorId[];
+  archivedAt: number | null;
+  createdAt: number;
+}
+
+export interface LoopBreakerCard {
+  kind: "loop_breaker";
+  pausedMentions: string[];
+  sourceMessageId: string;
+  threadRootId: string | null;
+  resolved: "continued" | "stopped" | null;
+}
+
+export interface ArtifactCardRef {
+  kind: "artifact_published";
+  artifactId: string;
+  title: string;
+  artifactKind: ArtifactKind;
+  version: number;
+  note: string | null;
+}
+
+export type MessageActionCardData = LoopBreakerCard | ArtifactCardRef;
+
+export interface TaskBadgeSummary {
+  id: string;
+  number: number;
+  ref: string;
+  title: string;
+  status: TaskStatus;
+  assigneeId: ActorId | null;
+}
+
+export interface ChatMessage {
+  seq: number;
+  id: string;
+  channelId: string;
+  threadRootId: string | null;
+  taskId: string | null;
+  authorId: ActorId;
+  bodyMd: string;
+  mentions: string[];
+  actionCard: MessageActionCardData | null;
+  replyCount: number;
+  replyAuthorIds: ActorId[];
+  lastReplyAt: number | null;
+  linkedTasks: TaskBadgeSummary[];
+  createdAt: number;
+}
+
+export type TaskStatus = "backlog" | "todo" | "in_progress" | "done" | "closed";
+
+export interface TaskItem {
+  id: string;
+  channelId: string;
+  channelSlug: string;
+  number: number;
+  ref: string;
+  sourceMessageId: string | null;
+  title: string;
+  description: string;
+  status: TaskStatus;
+  creatorId: ActorId;
+  assigneeId: ActorId | null;
+  replyCount: number;
+  updatedAt: number;
+  createdAt: number;
+}
+
+export type ArtifactKind = "markdown" | "html";
+
+export interface ArtifactVersionInfo {
+  artifactId: string;
+  version: number;
+  filePath: string;
+  contentText: string;
+  note: string | null;
+  authorId: ActorId;
+  createdAt: number;
+}
+
+export interface ArtifactComment {
+  id: string;
+  artifactId: string;
+  version: number;
+  authorId: ActorId;
+  bodyMd: string;
+  createdAt: number;
+}
+
+export interface ArtifactItem {
+  id: string;
+  channelId: string;
+  channelSlug: string;
+  title: string;
+  kind: ArtifactKind;
+  currentVersion: number;
+  createdBy: ActorId;
+  settled: boolean;
+  updatedAt: number;
+  createdAt: number;
+}
+
+export interface ArtifactDetail extends ArtifactItem {
+  versions: ArtifactVersionInfo[];
+  comments: ArtifactComment[];
+}
+
+export interface AgentActivityStep {
+  id: string;
+  agentId: string;
+  kind: "thinking" | "tool_start" | "tool_end" | "text" | "turn_start" | "turn_end" | "error";
+  title: string;
+  detail: string;
+  createdAt: number;
+}
+
+export interface ManagedProcInfo {
+  id: string;
+  agentId: string;
+  name: string;
+  command: string;
+  cwd: string;
+  pid: number | null;
+  status: "running" | "stopped" | "exited";
+  exitCode: number | null;
+  startedAt: number;
+  endedAt: number | null;
+  recentLog: string;
+}
+
+export interface RuntimeAvailability {
+  id: string;
+  label: string;
+  available: boolean;
+  detail: string;
+  iconLight?: string;
+  iconDark?: string;
+}
+
+export interface RuntimeModelOption {
+  id: string;
+  displayName: string;
+  providerName: string | null;
+  resolvedId: string | null;
+  isDefault: boolean;
+  effortLevels: string[];
+  defaultEffort: string | null;
+  serviceTiers: string[];
+  defaultServiceTier: string | null;
+  disabledReason: string | null;
+}
+
+export interface RuntimeModelCatalog {
+  runtimeId: string;
+  status: "ok" | "unauthenticated" | "unavailable" | "unsupported";
+  detail: string | null;
+  models: RuntimeModelOption[];
+}
+
+export interface ActivityFeedEntry {
+  id: string;
+  kind: "mention" | "thread_reply" | "dm" | "task_assigned" | "loop_paused" | "artifact_update";
+  channelId: string;
+  channelSlug: string;
+  channelName: string;
+  threadRootId: string | null;
+  taskId: string | null;
+  artifactId: string | null;
+  messageId: string | null;
+  authorId: ActorId;
+  title: string;
+  preview: string;
+  unread: boolean;
+  createdAt: number;
+}
+
+export interface SearchHit {
+  messageId: string;
+  seq: number;
+  channelId: string;
+  channelSlug: string;
+  channelName: string;
+  threadRootId: string | null;
+  authorId: ActorId;
+  snippet: string;
+  bodyMd: string;
+  createdAt: number;
+}
+
+export interface WorkspaceSnapshot {
+  dataDir: string;
+  agents: AgentProfile[];
+  channels: ChannelInfo[];
+  tasks: TaskItem[];
+  artifacts: ArtifactItem[];
+  runtimes: RuntimeAvailability[];
+  workingByChannel: Record<string, string[]>;
+  procs: ManagedProcInfo[];
+}
