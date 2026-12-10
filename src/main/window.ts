@@ -70,6 +70,8 @@ export function createMainWindow(): BrowserWindow {
 
               let mentionPopupOpened = false;
               let mentionAutofilled = "";
+              let uninvitedMentionBlocked = false;
+              let i18nSwitchOk = false;
               let agentsAfterDelete = -1;
               let mediaProtocolOk = false;
               let threadPanelWidth = 0;
@@ -98,8 +100,9 @@ export function createMainWindow(): BrowserWindow {
                   name: "fresh-room",
                 });
                 newChannelInitialAgents = room.memberIds.filter((id) => id !== "me").length;
+                await sleep(80);
 
-                // Test @mention autocomplete
+                // Test @mention autocomplete in #general (where @testbot IS a member)
                 input.focus();
                 const setter = Object.getOwnPropertyDescriptor(
                   HTMLTextAreaElement.prototype,
@@ -126,12 +129,36 @@ export function createMainWindow(): BrowserWindow {
                 });
                 await sleep(120);
 
-                const replyBtn = document.querySelector('[aria-label="在线程中回复"]');
+                const replyBtn = document.querySelector('[data-testid="reply-in-thread"]');
                 if (replyBtn) {
                   replyBtn.click();
                   await sleep(120);
                   const tp = document.querySelector('[data-slot="thread-panel-root"]');
                   threadPanelWidth = tp ? Math.round(tp.getBoundingClientRect().width) : 0;
+                }
+
+                // Switch to #fresh-room (where @testbot is NOT a member) and confirm @te does NOT suggest @testbot
+                const roomSidebarItems = Array.from(
+                  document.querySelectorAll('[data-slot="sidebar-item"]'),
+                );
+                const freshBtn = roomSidebarItems.find((el) =>
+                  el.textContent?.includes("fresh-room"),
+                );
+                if (freshBtn) {
+                  freshBtn.click();
+                  await sleep(120);
+                  const freshInput = document.querySelector('[data-slot="composer-input"]');
+                  if (freshInput) {
+                    freshInput.focus();
+                    setter?.call(freshInput, "hi @te");
+                    freshInput.setSelectionRange(6, 6);
+                    freshInput.dispatchEvent(new Event("input", { bubbles: true }));
+                    await sleep(80);
+                    const freshPopup = document.querySelector(
+                      '[data-slot="composer-suggestion-list"]',
+                    );
+                    uninvitedMentionBlocked = !freshPopup;
+                  }
                 }
 
                 // Switch to DM with @testbot and click Agent Profile button in header
@@ -141,12 +168,30 @@ export function createMainWindow(): BrowserWindow {
                 if (dmBtn) {
                   dmBtn.click();
                   await sleep(120);
-                  const profToggle = document.querySelector('[aria-label="Agent 详情"]');
+                  const profToggle = document.querySelector('[data-testid="toggle-agent-profile"]');
                   if (profToggle) {
                     profToggle.click();
                     await sleep(120);
-                    const bodyText = document.body?.innerText ?? "";
-                    if (bodyText.includes("Recent activity") && bodyText.includes("Runtime config")) {
+                    const zhText = document.body?.innerText ?? "";
+                    const zhOk =
+                      zhText.includes("最近活动") && zhText.includes("运行时配置");
+
+                    // Switch UI language to English and verify immediate English rendering
+                    await window.raftLocal.setPreferences({ language: "en" });
+                    await sleep(100);
+                    const enText = document.body?.innerText ?? "";
+                    const enOk =
+                      document.documentElement.lang === "en" &&
+                      enText.includes("Recent activity") &&
+                      enText.includes("Runtime config");
+
+                    // Switch back to Chinese
+                    await window.raftLocal.setPreferences({ language: "zh" });
+                    await sleep(80);
+                    i18nSwitchOk =
+                      zhOk && enOk && document.documentElement.lang === "zh-CN";
+
+                    if (zhOk) {
                       const panels = document.querySelectorAll('[data-slot="resizable-panel"]');
                       const rightPanel = panels[1];
                       profilePanelWidth = rightPanel
@@ -171,6 +216,8 @@ export function createMainWindow(): BrowserWindow {
                   newChannelInitialAgents === 0 &&
                   mentionPopupOpened &&
                   mentionAutofilled === "hi @testbot " &&
+                  uninvitedMentionBlocked &&
+                  i18nSwitchOk &&
                   threadPanelWidth > 250 &&
                   profilePanelWidth > 250 &&
                   agentsAfterDelete === 0,
@@ -184,6 +231,8 @@ export function createMainWindow(): BrowserWindow {
                 newChannelInitialAgents,
                 mentionPopupOpened,
                 mentionAutofilled,
+                uninvitedMentionBlocked,
+                i18nSwitchOk,
                 threadPanelWidth,
                 profilePanelWidth,
                 agentsAfterDelete,

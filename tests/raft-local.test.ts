@@ -11,6 +11,7 @@ import { MAX_CONSECUTIVE_AGENT_TURNS, WakeRouter } from "../src/main/agents/wake
 import { LoopbackBridge } from "../src/main/bridge/server";
 import { resolveAgentCwd } from "../src/main/data-dir";
 import { extractMentions, WorkspaceStore } from "../src/main/db/store";
+import { loadPreferences, savePreferences } from "../src/main/ipc/register";
 import { mergeShellEnvironment, parseShellEnvironment } from "../src/main/shell-env";
 import { detectMentionTrigger, filterMentionAgents } from "../src/shared/mentions";
 import {
@@ -384,9 +385,11 @@ describe("RaftLocal core storage, wake router, and CLI bridge", () => {
     // 1) Dual-channel dedup: if turn replied via CLI, stdout fallback must NOT post a second bubble
     runner.handler = async (req) => {
       router.markTurnRepliedViaCli(req.turnId);
+      const turnCtx = router.getTurnThreadContext(req.turnId);
       store.appendMessage({
         channelId: general.id,
         authorId: req.agent.id,
+        threadRootId: turnCtx?.threadRootId ?? null,
         bodyMd: "Reply sent via lraft CLI",
       });
       return { text: "Duplicate stdout summary that should be suppressed", aborted: false, error: null };
@@ -400,11 +403,20 @@ describe("RaftLocal core storage, wake router, and CLI bridge", () => {
     router.handleMessagePosted(humanMsg1);
     await router.drain();
 
-    const msgsAfterDedup = store.listMessages(general.id);
-    expect(msgsAfterDedup.filter((m) => m.authorId === alpha.id)).toHaveLength(1);
-    expect(msgsAfterDedup[msgsAfterDedup.length - 1]?.bodyMd).toBe("Reply sent via lraft CLI");
+    // Channel @mentions default to replying inside the triggering message's thread
+    const threadMsgsAfterDedup = store.listMessages(general.id, {
+      threadRootId: humanMsg1.id,
+    });
+    expect(threadMsgsAfterDedup.filter((m) => m.authorId === alpha.id)).toHaveLength(1);
+    expect(threadMsgsAfterDedup[threadMsgsAfterDedup.length - 1]?.bodyMd).toBe(
+      "Reply sent via lraft CLI",
+    );
+    expect(store.getMessage(humanMsg1.id)?.replyCount).toBe(1);
+    expect(store.getMessage(humanMsg1.id)?.recentReplies[0]?.preview).toBe(
+      "Reply sent via lraft CLI",
+    );
 
-    // 2) Ping-pong loop breaker: alpha <-> beta endlessly mentioning each other
+    // 2) Ping-pong loop breaker: alpha <-> beta endlessly mentioning each other inside the thread
     runner.handler = async (req) => {
       const otherHandle = req.agent.id === alpha.id ? "beta" : "alpha";
       return {
@@ -427,14 +439,17 @@ describe("RaftLocal core storage, wake router, and CLI bridge", () => {
       await new Promise((r) => setTimeout(r, 10));
     }
 
-    const allMsgs = store.listMessages(general.id);
-    const breakerMsg = allMsgs.find((m) => m.actionCard?.kind === "loop_breaker");
+    const allThreadMsgs = store.listMessages(general.id, {
+      threadRootId: humanKickoff.id,
+    });
+    const breakerMsg = allThreadMsgs.find((m) => m.actionCard?.kind === "loop_breaker");
     expect(breakerMsg).toBeDefined();
+    expect(breakerMsg?.threadRootId).toBe(humanKickoff.id);
     expect(store.getChannel(general.id)?.consecutiveAgentTurns).toBe(
       MAX_CONSECUTIVE_AGENT_TURNS,
     );
 
-    // 3) Approving "continue" on the loop breaker resets counter and runs one more turn
+    // 3) Approving "continue" on the loop breaker resets counter and runs one more turn in the same thread
     runner.handler = async () => ({
       text: "Final consensus reached, no further mentions.",
       aborted: false,
@@ -446,7 +461,9 @@ describe("RaftLocal core storage, wake router, and CLI bridge", () => {
       await new Promise((r) => setTimeout(r, 10));
     }
 
-    const afterContinue = store.listMessages(general.id);
+    const afterContinue = store.listMessages(general.id, {
+      threadRootId: humanKickoff.id,
+    });
     expect(
       afterContinue.some((m) => m.bodyMd.includes("Final consensus reached")),
     ).toBe(true);
@@ -726,6 +743,28 @@ describe("RaftLocal core storage, wake router, and CLI bridge", () => {
       cliBinPath: CLI_PATH,
     });
 
+    // Before @coder is invited to #desktop-ui, mentioning @coder must neither auto-add nor wake @coder
+    const uninvitedMsg = store.appendMessage({
+      channelId: renamedCh.id,
+      authorId: "me",
+      bodyMd: "Should not wake uninvited @coder",
+    });
+    expect(store.getChannel(renamedCh.id)?.memberIds).toEqual(["me"]);
+    const uninvitedTask = store.createTask({
+      channelId: renamedCh.id,
+      title: "Uninvited assignee ignored",
+      assigneeId: coder.id,
+    });
+    expect(uninvitedTask.assigneeId).toBeNull();
+    router.handleMessagePosted(uninvitedMsg);
+    router.handleTaskAssigned(uninvitedTask, "me");
+    await router.drain();
+    expect(runner.calls).toHaveLength(0);
+
+    // Invite @coder to #desktop-ui; now @coder wakes and streams properly
+    const withCoder = store.setChannelMembers(renamedCh.id, [coder.id]);
+    expect(withCoder.memberIds).toContain(coder.id);
+
     const msgWithImg = store.appendMessage({
       channelId: renamedCh.id,
       authorId: "me",
@@ -745,6 +784,8 @@ describe("RaftLocal core storage, wake router, and CLI bridge", () => {
       { path: imgAtt.filePath, mediaType: "image/png" },
     ]);
     expect(runner.calls[0]?.prompt).toContain(imgAtt.filePath);
+    expect(runner.calls[0]?.prompt).toContain(`#desktop-ui:${msgWithImg.id}`);
+    expect(store.getMessage(msgWithImg.id)?.replyCount).toBe(1);
 
     // Edit message updates editedAt and FTS5 index
     const edited = store.updateMessage({
@@ -774,5 +815,23 @@ describe("RaftLocal core storage, wake router, and CLI bridge", () => {
     // Delete custom channel cascades remaining messages
     store.deleteChannel(renamedCh.id);
     expect(store.getChannel(renamedCh.id)).toBeNull();
+
+    // Workspace preferences persist desktopNotifications + language ("zh" | "en") + replyInThread
+    const prefsPath = join(dir, "preferences.json");
+    expect(loadPreferences(prefsPath)).toEqual({
+      desktopNotifications: true,
+      language: "zh",
+      replyInThread: true,
+    });
+    savePreferences(prefsPath, {
+      desktopNotifications: false,
+      language: "en",
+      replyInThread: false,
+    });
+    expect(loadPreferences(prefsPath)).toEqual({
+      desktopNotifications: false,
+      language: "en",
+      replyInThread: false,
+    });
   });
 });
