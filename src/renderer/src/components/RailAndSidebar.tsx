@@ -1,4 +1,3 @@
-import type { CSSProperties } from "react";
 import {
   Activity,
   Bot,
@@ -38,8 +37,6 @@ import {
   SidebarItemTitle,
   SidebarRoot,
   Status,
-  WorkspaceButton,
-  WorkspaceButtonName,
 } from "@botiverse/raft-ui";
 import {
   WebTopBarCenter,
@@ -52,10 +49,6 @@ import { RaftLocalIcon } from "./RaftLocalIcon";
 import { useI18n } from "../i18n";
 import { useWorkspaceStore, type RailDestination } from "../store/workspace";
 
-const TOP_BAR_STYLE = {
-  "--raft-frame-inset-start": "78px",
-} as CSSProperties;
-
 export function WorkspaceTopBar() {
   const agents = useWorkspaceStore((s) => s.agents);
   const setDestination = useWorkspaceStore((s) => s.setDestination);
@@ -65,16 +58,17 @@ export function WorkspaceTopBar() {
   const workingCount = agents.filter((a) => a.status === "working").length;
 
   return (
-    <WebTopBarRoot className="app-drag-region" style={TOP_BAR_STYLE}>
+    <WebTopBarRoot className="app-drag-region">
       <WebTopBarStart>
-        <WorkspaceButton
-          className="app-no-drag"
-          onClick={() => setDestination("chat")}
-          title={t("RaftLocal 本地工作区", "RaftLocal Workspace")}
+        <div
+          data-testid="topbar-brand"
+          className="flex items-center gap-1.5 select-none"
         >
           <RaftLocalIcon className="size-5 shrink-0" />
-          <WorkspaceButtonName>RaftLocal</WorkspaceButtonName>
-        </WorkspaceButton>
+          <span className="font-sans text-control font-bold tracking-tight">
+            RaftLocal
+          </span>
+        </div>
       </WebTopBarStart>
 
       <WebTopBarCenter className="app-no-drag">

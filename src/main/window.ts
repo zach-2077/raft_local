@@ -12,7 +12,7 @@ export function createMainWindow(store?: WorkspaceStore): BrowserWindow {
     show: !isSmoke,
     title: "RaftLocal",
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
-    trafficLightPosition: { x: 16, y: 15 },
+    trafficLightPosition: { x: 14, y: 15 },
     webPreferences: {
       preload: join(import.meta.dirname, "../preload/index.cjs"),
       sandbox: true,
@@ -27,6 +27,19 @@ export function createMainWindow(store?: WorkspaceStore): BrowserWindow {
     }
     return { action: "deny" };
   });
+
+  const syncFullScreenAttr = () => {
+    if (win.isDestroyed()) return;
+    const fs = win.isFullScreen();
+    void win.webContents
+      .executeJavaScript(
+        `document.documentElement.toggleAttribute("data-macos-fullscreen", ${String(fs)});`,
+      )
+      .catch(() => {});
+  };
+  win.on("enter-full-screen", syncFullScreenAttr);
+  win.on("leave-full-screen", syncFullScreenAttr);
+  win.webContents.on("did-finish-load", syncFullScreenAttr);
 
   const devUrl = process.env["ELECTRON_RENDERER_URL"];
   if (devUrl) {

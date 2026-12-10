@@ -2,6 +2,14 @@
 @import "@botiverse/raft-ui/styles.css";
 @source "../../../node_modules/@botiverse/raft-ui/dist/**/*.{js,mjs}";
 
+:root {
+  --raft-frame-inset-start: 62px;
+}
+
+:root[data-macos-fullscreen] {
+  --raft-frame-inset-start: 4px;
+}
+
 html,
 body,
 #root {
