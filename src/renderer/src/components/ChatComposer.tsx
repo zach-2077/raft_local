@@ -43,6 +43,7 @@ import {
 import { detectMentionTrigger, filterMentionAgents } from "@shared/mentions";
 import type { AgentProfile, MessageAttachmentItem } from "@shared/models";
 import { ActorAvatar } from "./ActorAvatar";
+import { useI18n } from "../i18n";
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${String(bytes)} B`;
@@ -79,6 +80,7 @@ export function ChatComposer({
   const [dragging, setDragging] = useState(false);
   const dragDepthRef = useRef(0);
   const composerBoxRef = useRef<HTMLDivElement | null>(null);
+  const { isZh, t } = useI18n();
 
   const suggestions = useComposerSuggestions<AgentProfile>({
     value: text,
@@ -160,6 +162,10 @@ export function ChatComposer({
     }
   };
 
+  const workingListText = workingAgents
+    .map((a) => `@${a.handle}`)
+    .join(isZh ? "、" : ", ");
+
   return (
     <div
       ref={composerBoxRef}
@@ -197,7 +203,7 @@ export function ChatComposer({
           <div className="flex flex-wrap items-center gap-2">
             <Status presence="busy" size="sm" />
             <TextSans size="small" variant="note">
-              {workingAgents.map((a) => `@${a.handle}`).join("、")} 正在工作…
+              {t(`${workingListText} 正在工作…`, `${workingListText} working…`)}
             </TextSans>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
@@ -209,7 +215,7 @@ export function ChatComposer({
                   size="xs"
                   onClick={() => onOpenAgent?.(a.id)}
                 >
-                  查看步骤
+                  {t("查看步骤", "View steps")}
                 </Button>
                 <Button
                   type="button"
@@ -218,7 +224,7 @@ export function ChatComposer({
                   onClick={() => void window.raftLocal.stopAgent(a.id)}
                 >
                   <Square className="mr-1 size-3" />
-                  停止 @{a.handle}
+                  {t(`停止 @${a.handle}`, `Stop @${a.handle}`)}
                 </Button>
               </div>
             ))}
@@ -229,11 +235,16 @@ export function ChatComposer({
       {suggestions.open ? (
         <ComposerSuggestionList
           anchor={composerBoxRef}
-          {...suggestions.getListProps({ "aria-label": "提及本地 Agent" })}
+          {...suggestions.getListProps({
+            "aria-label": t("提及频道内 Agent", "Mention channel Agent"),
+          })}
         >
           <ComposerSuggestionGroup>
             <ComposerSuggestionGroupLabel>
-              本地 Agent（↑↓ 选择，Enter 或 Tab 补全）
+              {t(
+                "频道内的本地 Agent（↑↓ 选择，Enter 或 Tab 补全）",
+                "Channel Agents (↑↓ to select, Enter or Tab to complete)",
+              )}
             </ComposerSuggestionGroupLabel>
             {suggestions.items.map((ag, index) => (
               <ComposerSuggestionOption
@@ -276,7 +287,10 @@ export function ChatComposer({
           {dragging ? (
             <ComposerDropOverlay>
               <ComposerDropOverlayPrompt>
-                松开鼠标添加图片或文件附件
+                {t(
+                  "松开鼠标添加图片或文件附件",
+                  "Drop images or files to attach",
+                )}
               </ComposerDropOverlayPrompt>
             </ComposerDropOverlay>
           ) : null}
@@ -305,7 +319,7 @@ export function ChatComposer({
                     </ComposerAttachmentMeta>
                   </ComposerAttachmentBody>
                   <ComposerAttachmentRemove
-                    aria-label={`移除 ${att.fileName}`}
+                    aria-label={t(`移除 ${att.fileName}`, `Remove ${att.fileName}`)}
                     onClick={() =>
                       setAttachments((prev) => prev.filter((x) => x.id !== att.id))
                     }
@@ -360,7 +374,10 @@ export function ChatComposer({
                 type="button"
                 variant="ghost"
                 size="xs"
-                title="选择图片或文件（也支持 ⌘V 粘贴截图或拖拽文件）"
+                title={t(
+                  "选择图片或文件（也支持 ⌘V 粘贴截图或拖拽文件）",
+                  "Attach images or files (also supports ⌘V paste or drag & drop)",
+                )}
                 onClick={() => {
                   void window.raftLocal.pickAttachments().then((picked) => {
                     if (picked.length > 0) {
@@ -370,16 +387,25 @@ export function ChatComposer({
                 }}
               >
                 <Paperclip className="mr-1 size-3.5" />
-                附件
+                {t("附件", "Attach")}
               </Button>
               <Button
                 type="button"
                 variant="ghost"
                 size="xs"
+                disabled={agents.length === 0}
+                title={
+                  agents.length === 0
+                    ? t(
+                        "当前频道尚未邀请 Agent，请先邀请成员加入频道",
+                        "No Agents in this channel yet — invite an Agent first",
+                      )
+                    : t("提及频道内的 Agent", "Mention an Agent in this channel")
+                }
                 onClick={triggerMentionAtCaret}
               >
                 <AtSign className="mr-1 size-3.5" />
-                提及 Agent
+                {t("提及 Agent", "Mention Agent")}
               </Button>
               {allowCreateAsTask ? (
                 <Button
@@ -389,7 +415,7 @@ export function ChatComposer({
                   onClick={() => onToggleAsTask?.(!asTask)}
                 >
                   <ListTodo className="mr-1 size-3.5" />
-                  同时建任务
+                  {t("同时建任务", "Create task")}
                 </Button>
               ) : null}
             </ComposerMeta>
@@ -398,10 +424,10 @@ export function ChatComposer({
                 size="sm"
                 disabled={!canSend}
                 loading={sending}
-                loadingLabel="发送中"
+                loadingLabel={t("发送中", "Sending")}
               >
                 <SendHorizontal className="mr-1 size-3.5" />
-                发送
+                {t("发送", "Send")}
               </ComposerSubmit>
             </ComposerActions>
           </ComposerToolbar>

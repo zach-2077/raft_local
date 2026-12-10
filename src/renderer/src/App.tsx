@@ -14,6 +14,7 @@ import {
   useTheme,
 } from "@botiverse/raft-ui";
 import { PortholeProvider } from "@botiverse/porthole/react";
+import type { UiLanguage } from "@shared/models";
 import { ChannelView } from "./components/ChannelView";
 import {
   ActivityDestination,
@@ -40,10 +41,11 @@ import {
   WorkspaceTopBar,
 } from "./components/RailAndSidebar";
 import { RightSideColumn } from "./components/SideColumns";
+import { translate, useI18n } from "./i18n";
 import { useWorkspaceStore } from "./store/workspace";
 
 class PanelErrorBoundary extends Component<
-  { onReset: () => void; children: ReactNode },
+  { lang: UiLanguage; onReset: () => void; children: ReactNode },
   { error: Error | null }
 > {
   override state: { error: Error | null } = { error: null };
@@ -61,7 +63,7 @@ class PanelErrorBoundary extends Component<
       return (
         <div className="flex h-full flex-col items-start justify-center gap-3 border-l border-line-seam bg-layer-canvas p-6">
           <TextSans size="small" variant="danger">
-            面板渲染出错
+            {translate(this.props.lang, "面板渲染出错", "Panel failed to render")}
           </TextSans>
           <TextMono size="meta" variant="note" className="break-all">
             {this.state.error.message}
@@ -74,7 +76,7 @@ class PanelErrorBoundary extends Component<
               this.props.onReset();
             }}
           >
-            关闭侧栏
+            {translate(this.props.lang, "关闭侧栏", "Close panel")}
           </Button>
         </div>
       );
@@ -92,6 +94,11 @@ export function App() {
   const init = useWorkspaceStore((s) => s.init);
   const setSearchOpen = useWorkspaceStore((s) => s.setSearchOpen);
   const { resolvedMode } = useTheme();
+  const { lang } = useI18n();
+
+  useEffect(() => {
+    document.documentElement.lang = lang === "en" ? "en" : "zh-CN";
+  }, [lang]);
 
   useEffect(() => {
     let cleanup: (() => void) | undefined;
@@ -128,7 +135,7 @@ export function App() {
     destination === "agents" && rightColumn?.kind === "agent_profile";
 
   const renderSidePanel = () => (
-    <PanelErrorBoundary onReset={() => setRightColumn(null)}>
+    <PanelErrorBoundary lang={lang} onReset={() => setRightColumn(null)}>
       <RightSideColumn />
     </PanelErrorBoundary>
   );

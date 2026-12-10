@@ -72,16 +72,28 @@ import {
   RefreshCw,
   Trash2,
 } from "lucide-react";
-import type { TaskStatus } from "@shared/models";
+import type { ActivityFeedEntry, TaskStatus, UiLanguage } from "@shared/models";
 import { ActorAvatar } from "./ActorAvatar";
+import { useI18n } from "../i18n";
 import { useWorkspaceStore } from "../store/workspace";
 
-const BOARD_COLUMNS: Array<{ id: TaskStatus; label: string }> = [
-  { id: "todo", label: "Todo" },
-  { id: "in_progress", label: "In progress" },
-  { id: "done", label: "Done" },
-  { id: "backlog", label: "Backlog" },
-];
+function formatActivityTitle(entry: ActivityFeedEntry, isZh: boolean): string {
+  if (isZh) return entry.title;
+  switch (entry.kind) {
+    case "loop_paused":
+      return `#${entry.channelSlug} · Agent loop paused`;
+    case "mention":
+      return entry.channelSlug.startsWith("dm-")
+        ? entry.channelName
+        : `#${entry.channelSlug} · Mentioned you`;
+    case "thread_reply":
+      return `#${entry.channelSlug} · Thread reply`;
+    case "dm":
+    case "artifact_update":
+    case "task_assigned":
+      return entry.title;
+  }
+}
 
 export function ActivityDestination() {
   const activityFeed = useWorkspaceStore((s) => s.activityFeed);
@@ -91,11 +103,13 @@ export function ActivityDestination() {
   const openThread = useWorkspaceStore((s) => s.openThread);
   const openArtifact = useWorkspaceStore((s) => s.openArtifact);
   const [filter, setFilter] = useState<"all" | "unread">("all");
+  const { isZh, t } = useI18n();
 
   useEffect(() => {
     void refreshActivity();
   }, [refreshActivity]);
 
+  const unreadCount = activityFeed.filter((x) => x.unread).length;
   const items =
     filter === "unread" ? activityFeed.filter((e) => e.unread) : activityFeed;
 
@@ -105,9 +119,9 @@ export function ActivityDestination() {
         <PanelHeaderContent>
           <PanelHeading>
             <PanelTitle className="flex items-center gap-2">
-              <span>Activity</span>
+              <span>{t("动态", "Activity")}</span>
               <TextMono size="meta" variant="note">
-                {activityFeed.filter((x) => x.unread).length} unread
+                {t(`${String(unreadCount)} 未读`, `${String(unreadCount)} unread`)}
               </TextMono>
             </PanelTitle>
           </PanelHeading>
@@ -121,7 +135,7 @@ export function ActivityDestination() {
             }}
           >
             <CheckCheck className="mr-1 size-3.5" />
-            全部标为已读
+            {t("全部标为已读", "Mark all as read")}
           </Button>
         </PanelActions>
       </PanelHeader>
@@ -132,11 +146,13 @@ export function ActivityDestination() {
           onValueChange={(v) => setFilter(v as "all" | "unread")}
         >
           <SegmentedControlItem value="all">
-            <SegmentedControlLabel>All ({activityFeed.length})</SegmentedControlLabel>
+            <SegmentedControlLabel>
+              {t(`全部 (${String(activityFeed.length)})`, `All (${String(activityFeed.length)})`)}
+            </SegmentedControlLabel>
           </SegmentedControlItem>
           <SegmentedControlItem value="unread">
             <SegmentedControlLabel>
-              Unread ({activityFeed.filter((e) => e.unread).length})
+              {t(`未读 (${String(unreadCount)})`, `Unread (${String(unreadCount)})`)}
             </SegmentedControlLabel>
           </SegmentedControlItem>
         </SegmentedControl>
@@ -150,7 +166,9 @@ export function ActivityDestination() {
                 <EmptyStateIcon>
                   <Activity className="size-6" />
                 </EmptyStateIcon>
-                <EmptyStateTitle>没有待处理的动态</EmptyStateTitle>
+                <EmptyStateTitle>
+                  {t("没有待处理的动态", "No pending activity")}
+                </EmptyStateTitle>
               </EmptyStateContent>
             </EmptyState>
           ) : (
@@ -173,7 +191,7 @@ export function ActivityDestination() {
                   <InboxItemContent>
                     <InboxItemHeading>
                       <InboxItemTitle className="flex items-center gap-2">
-                        <span>{entry.title}</span>
+                        <span>{formatActivityTitle(entry, isZh)}</span>
                         {entry.unread ? <Status variant="accent" size="xs" /> : null}
                       </InboxItemTitle>
                       <InboxItemTimestamp>
@@ -203,12 +221,20 @@ export function TasksDestination() {
   const selectChannel = useWorkspaceStore((s) => s.selectChannel);
   const openTaskDetail = useWorkspaceStore((s) => s.openTaskDetail);
   const setCreateTaskOpen = useWorkspaceStore((s) => s.setCreateTaskOpen);
+  const { t } = useI18n();
 
   const [scope, setScope] = useState<"all" | "mine">("all");
   const [view, setView] = useState<"list" | "board">("board");
 
+  const boardColumns: Array<{ id: TaskStatus; label: string }> = [
+    { id: "todo", label: t("待办", "Todo") },
+    { id: "in_progress", label: t("进行中", "In progress") },
+    { id: "done", label: t("已完成", "Done") },
+    { id: "backlog", label: t("待规划", "Backlog") },
+  ];
+
   const filtered = tasks.filter(
-    (t) => scope === "all" || t.assigneeId === "me" || t.creatorId === "me",
+    (item) => scope === "all" || item.assigneeId === "me" || item.creatorId === "me",
   );
 
   const openTaskInContext = async (taskId: string, channelId: string) => {
@@ -222,7 +248,7 @@ export function TasksDestination() {
         <PanelHeaderContent>
           <PanelHeading>
             <PanelTitle className="flex items-center gap-2">
-              <span>Tasks</span>
+              <span>{t("任务", "Tasks")}</span>
               <TextMono size="meta" variant="note">
                 {filtered.length}
               </TextMono>
@@ -236,7 +262,7 @@ export function TasksDestination() {
             onClick={() => setCreateTaskOpen(true)}
           >
             <Plus className="mr-1 size-3.5" />
-            New task
+            {t("新建任务", "New task")}
           </Button>
         </PanelActions>
       </PanelHeader>
@@ -248,10 +274,12 @@ export function TasksDestination() {
             onValueChange={(v) => setScope(v as "all" | "mine")}
           >
             <SegmentedControlItem value="all">
-              <SegmentedControlLabel>All ({tasks.length})</SegmentedControlLabel>
+              <SegmentedControlLabel>
+                {t(`全部 (${String(tasks.length)})`, `All (${String(tasks.length)})`)}
+              </SegmentedControlLabel>
             </SegmentedControlItem>
             <SegmentedControlItem value="mine">
-              <SegmentedControlLabel>Mine</SegmentedControlLabel>
+              <SegmentedControlLabel>{t("与我相关", "Mine")}</SegmentedControlLabel>
             </SegmentedControlItem>
           </SegmentedControl>
         </TasksPanelToolbarGroup>
@@ -262,10 +290,10 @@ export function TasksDestination() {
             onValueChange={(v) => setView(v as "list" | "board")}
           >
             <SegmentedControlItem value="board">
-              <SegmentedControlLabel>Board</SegmentedControlLabel>
+              <SegmentedControlLabel>{t("看板", "Board")}</SegmentedControlLabel>
             </SegmentedControlItem>
             <SegmentedControlItem value="list">
-              <SegmentedControlLabel>List</SegmentedControlLabel>
+              <SegmentedControlLabel>{t("列表", "List")}</SegmentedControlLabel>
             </SegmentedControlItem>
           </SegmentedControl>
         </TasksPanelToolbarGroup>
@@ -278,10 +306,10 @@ export function TasksDestination() {
               <EmptyStateIcon>
                 <ListTodo className="size-6" />
               </EmptyStateIcon>
-              <EmptyStateTitle>暂无任务</EmptyStateTitle>
+              <EmptyStateTitle>{t("暂无任务", "No tasks yet")}</EmptyStateTitle>
               <EmptyStateActions>
                 <Button variant="primary" size="sm" onClick={() => setCreateTaskOpen(true)}>
-                  新建第一个任务
+                  {t("新建第一个任务", "Create first task")}
                 </Button>
               </EmptyStateActions>
             </EmptyStateContent>
@@ -293,8 +321,8 @@ export function TasksDestination() {
             contentClassName="p-4"
           >
             <TaskBoardRoot className="grid grid-cols-4 gap-3">
-              {BOARD_COLUMNS.map((col) => {
-                const colTasks = filtered.filter((t) => t.status === col.id);
+              {boardColumns.map((col) => {
+                const colTasks = filtered.filter((item) => item.status === col.id);
                 return (
                   <TaskBoardColumn key={col.id}>
                     <TaskBoardColumnHeading className="mb-2 flex items-center justify-between px-1">
@@ -303,32 +331,34 @@ export function TasksDestination() {
                     </TaskBoardColumnHeading>
                     <TaskBoardColumnPanel>
                       <TaskBoardColumnItems className="space-y-2">
-                        {colTasks.map((t) => {
-                          const ag = agents.find((a) => a.id === t.assigneeId);
+                        {colTasks.map((item) => {
+                          const ag = agents.find((a) => a.id === item.assigneeId);
                           return (
                             <TaskCard
-                              key={t.id}
+                              key={item.id}
                               className="cursor-pointer"
-                              onClick={() => void openTaskInContext(t.id, t.channelId)}
+                              onClick={() => void openTaskInContext(item.id, item.channelId)}
                             >
                               <TaskCardRow>
                                 <TaskCardStatus
                                   status={
-                                    t.status === "in_progress" ? "in-progress" : t.status
+                                    item.status === "in_progress"
+                                      ? "in-progress"
+                                      : item.status
                                   }
                                 />
                                 <TaskCardBody>
-                                  <TaskCardTitle>{t.title}</TaskCardTitle>
+                                  <TaskCardTitle>{item.title}</TaskCardTitle>
                                   <TaskCardMeta className="flex items-center gap-1.5">
-                                    <TaskCardChannel>#{t.channelSlug}</TaskCardChannel>
-                                    <TaskCardNumber>#{t.number}</TaskCardNumber>
+                                    <TaskCardChannel>#{item.channelSlug}</TaskCardChannel>
+                                    <TaskCardNumber>#{item.number}</TaskCardNumber>
                                     {ag ? (
                                       <Badge variant="information" appearance="soft">
                                         @{ag.handle}
                                       </Badge>
-                                    ) : t.assigneeId === "me" ? (
+                                    ) : item.assigneeId === "me" ? (
                                       <Badge variant="you" appearance="soft">
-                                        You
+                                        {t("你", "You")}
                                       </Badge>
                                     ) : null}
                                   </TaskCardMeta>
@@ -346,25 +376,25 @@ export function TasksDestination() {
           </PanelScrollViewport>
         ) : (
           <PanelScrollViewport className="h-full" contentClassName="space-y-2 p-4">
-            {filtered.map((t) => {
-              const ag = agents.find((a) => a.id === t.assigneeId);
+            {filtered.map((item) => {
+              const ag = agents.find((a) => a.id === item.assigneeId);
               return (
                 <TaskCard
-                  key={t.id}
+                  key={item.id}
                   className="cursor-pointer"
-                  onClick={() => void openTaskInContext(t.id, t.channelId)}
+                  onClick={() => void openTaskInContext(item.id, item.channelId)}
                 >
                   <TaskCardRow>
                     <TaskCardStatus
-                      status={t.status === "in_progress" ? "in-progress" : t.status}
+                      status={item.status === "in_progress" ? "in-progress" : item.status}
                     />
                     <TaskCardBody>
-                      <TaskCardTitle>{t.title}</TaskCardTitle>
+                      <TaskCardTitle>{item.title}</TaskCardTitle>
                       <TaskCardMeta className="flex items-center gap-2">
-                        <TaskCardChannel>#{t.channelSlug}</TaskCardChannel>
-                        <TaskCardNumber>#{t.number}</TaskCardNumber>
+                        <TaskCardChannel>#{item.channelSlug}</TaskCardChannel>
+                        <TaskCardNumber>#{item.number}</TaskCardNumber>
                         <Badge variant="default" appearance="outline">
-                          {t.status}
+                          {item.status}
                         </Badge>
                         {ag ? (
                           <Badge variant="information" appearance="soft">
@@ -389,6 +419,7 @@ export function ArtifactsDestination() {
   const agents = useWorkspaceStore((s) => s.agents);
   const selectChannel = useWorkspaceStore((s) => s.selectChannel);
   const openArtifact = useWorkspaceStore((s) => s.openArtifact);
+  const { t } = useI18n();
 
   return (
     <Panel className="flex h-full flex-col">
@@ -396,7 +427,7 @@ export function ArtifactsDestination() {
         <PanelHeaderContent>
           <PanelHeading>
             <PanelTitle className="flex items-center gap-2">
-              <span>Artifacts</span>
+              <span>{t("协作产物", "Artifacts")}</span>
               <TextMono size="meta" variant="note">
                 {artifacts.length}
               </TextMono>
@@ -415,7 +446,10 @@ export function ArtifactsDestination() {
                     <FileCode2 className="size-6" />
                   </EmptyStateIcon>
                   <EmptyStateTitle>
-                    还没有本地协作产物。Agent 执行 lraft artifact publish 或点击频道右上角新建即可在此汇总
+                    {t(
+                      "还没有本地协作产物。Agent 执行 lraft artifact publish 或点击频道右上角新建即可在此汇总",
+                      "No local artifacts yet. Artifacts published via lraft artifact publish or the channel header appear here",
+                    )}
                   </EmptyStateTitle>
                 </EmptyStateContent>
               </EmptyState>
@@ -424,7 +458,7 @@ export function ArtifactsDestination() {
             artifacts.map((art) => {
               const author =
                 art.createdBy === "me"
-                  ? "You"
+                  ? t("你", "You")
                   : `@${agents.find((a) => a.id === art.createdBy)?.handle ?? art.createdBy}`;
               return (
                 <Card
@@ -476,6 +510,7 @@ export function AgentsDestination() {
   const selectChannel = useWorkspaceStore((s) => s.selectChannel);
   const openAgentProfile = useWorkspaceStore((s) => s.openAgentProfile);
   const { resolvedMode } = useTheme();
+  const { t } = useI18n();
 
   return (
     <Panel className="flex h-full flex-col">
@@ -483,9 +518,12 @@ export function AgentsDestination() {
         <PanelHeaderContent>
           <PanelHeading>
             <PanelTitle className="flex items-center gap-2">
-              <span>Local Agents & Runtimes</span>
+              <span>{t("本地 Agent 与运行时", "Local Agents & Runtimes")}</span>
               <TextMono size="meta" variant="note">
-                {agents.length} agents
+                {t(
+                  `${String(agents.length)} 个 Agent`,
+                  `${String(agents.length)} agent${agents.length === 1 ? "" : "s"}`,
+                )}
               </TextMono>
             </PanelTitle>
           </PanelHeading>
@@ -497,7 +535,7 @@ export function AgentsDestination() {
             onClick={() => void window.raftLocal.refreshRuntimes()}
           >
             <RefreshCw className="mr-1 size-3.5" />
-            重新检测运行时
+            {t("重新检测运行时", "Refresh runtimes")}
           </Button>
           <Button
             variant="primary"
@@ -505,7 +543,7 @@ export function AgentsDestination() {
             onClick={() => setCreateAgentOpen(true)}
           >
             <Plus className="mr-1 size-3.5" />
-            添加本地 Agent
+            {t("添加本地 Agent", "Add local Agent")}
           </Button>
         </PanelActions>
       </PanelHeader>
@@ -513,21 +551,28 @@ export function AgentsDestination() {
       <PanelBody className="min-h-0 flex-1">
         <PanelScrollViewport className="h-full" contentClassName="space-y-6 p-5">
           <div className="space-y-2.5">
-            <TextHeading level={4}>你的本地 Agent 团队</TextHeading>
+            <TextHeading level={4}>
+              {t("你的本地 Agent 团队", "Your local Agent team")}
+            </TextHeading>
             {agents.length === 0 ? (
               <EmptyState className="rounded-lg border border-line-seam py-12">
                 <EmptyStateContent>
                   <EmptyStateIcon>
                     <Bot className="size-6" />
                   </EmptyStateIcon>
-                  <EmptyStateTitle>还没有添加本地 Agent</EmptyStateTitle>
+                  <EmptyStateTitle>
+                    {t("还没有添加本地 Agent", "No local Agents added yet")}
+                  </EmptyStateTitle>
                   <EmptyStateActions>
                     <Button
                       variant="primary"
                       size="sm"
                       onClick={() => setCreateAgentOpen(true)}
                     >
-                      立即创建（支持 Claude Code / Antigravity / Cursor 等）
+                      {t(
+                        "立即创建（支持 Claude Code / Antigravity / Cursor 等）",
+                        "Create Agent (supports Claude Code, Antigravity, Cursor, Codex, Pi)",
+                      )}
                     </Button>
                   </EmptyStateActions>
                 </EmptyStateContent>
@@ -563,7 +608,8 @@ export function AgentsDestination() {
                       </div>
 
                       <TextSans size="small" variant="note">
-                        {ag.description || "通用本地开发协作 Agent"}
+                        {ag.description ||
+                          t("通用本地开发协作 Agent", "General local coding Agent")}
                       </TextSans>
 
                       <TextMono size="meta" variant="note" className="truncate">
@@ -582,7 +628,7 @@ export function AgentsDestination() {
                             }}
                           >
                             <MessageSquare className="mr-1 size-3.5" />
-                            私信
+                            {t("私信", "Message")}
                           </Button>
                           <Button
                             size="md"
@@ -590,7 +636,7 @@ export function AgentsDestination() {
                             onClick={() => setEditingAgentId(ag.id)}
                           >
                             <Pencil className="mr-1 size-3.5" />
-                            编辑配置
+                            {t("编辑配置", "Edit config")}
                           </Button>
                           <Button
                             size="md"
@@ -599,7 +645,7 @@ export function AgentsDestination() {
                               void openAgentProfile(ag.id);
                             }}
                           >
-                            步骤日志
+                            {t("资料与步骤", "Profile & steps")}
                           </Button>
                         </div>
 
@@ -609,7 +655,7 @@ export function AgentsDestination() {
                           onClick={() => setDeletingAgentId(ag.id)}
                         >
                           <Trash2 className="mr-1 size-3.5" />
-                          删除
+                          {t("删除", "Delete")}
                         </Button>
                       </div>
                     </CardContent>
@@ -620,7 +666,9 @@ export function AgentsDestination() {
           </div>
 
           <div className="space-y-2.5">
-            <TextHeading level={4}>支持的 5 款本地运行时</TextHeading>
+            <TextHeading level={4}>
+              {t("支持的 5 款本地运行时", "5 Supported Local Runtimes")}
+            </TextHeading>
             <div className="grid grid-cols-2 gap-2.5">
               {runtimes.map((rt) => {
                 const iconSrc = resolvedMode === "dark" ? rt.iconDark : rt.iconLight;
@@ -636,7 +684,7 @@ export function AgentsDestination() {
                         <div>
                           <TextSans size="small">{rt.label}</TextSans>
                           <TextMono size="meta" variant="note">
-                            {rt.detail}
+                            {rt.available ? rt.detail : t("未安装", "Not installed")}
                           </TextMono>
                         </div>
                       </div>
@@ -658,13 +706,16 @@ export function SettingsDestination() {
   const procs = useWorkspaceStore((s) => s.procs);
   const preferences = useWorkspaceStore((s) => s.preferences);
   const { mode, setMode } = useTheme();
+  const { t } = useI18n();
+
+  const runningCount = procs.filter((p) => p.status === "running").length;
 
   return (
     <Panel className="flex h-full flex-col">
       <PanelHeader>
         <PanelHeaderContent>
           <PanelHeading>
-            <PanelTitle>Settings</PanelTitle>
+            <PanelTitle>{t("设置", "Settings")}</PanelTitle>
           </PanelHeading>
         </PanelHeaderContent>
       </PanelHeader>
@@ -673,21 +724,28 @@ export function SettingsDestination() {
         <PanelScrollViewport className="h-full" contentClassName="max-w-2xl space-y-5 p-6">
           <Card>
             <CardHeader>
-              <CardTitle>外观主题 (Raft Design System)</CardTitle>
+              <CardTitle>{t("界面语言 / Language", "Language / 界面语言")}</CardTitle>
             </CardHeader>
-            <CardContent className="pt-2">
+            <CardContent className="space-y-2.5 pt-2">
+              <TextSans size="small" variant="note">
+                {t(
+                  "切换应用界面的显示语言，自动保存在本机配置中。",
+                  "Choose the display language for RaftLocal. Saved automatically on this Mac.",
+                )}
+              </TextSans>
               <SegmentedControl
-                value={mode}
-                onValueChange={(v) => setMode(v as ThemeMode)}
+                value={preferences.language}
+                onValueChange={(v) => {
+                  void window.raftLocal.setPreferences({
+                    language: (v === "en" ? "en" : "zh") as UiLanguage,
+                  });
+                }}
               >
-                <SegmentedControlItem value="light">
-                  <SegmentedControlLabel>Light</SegmentedControlLabel>
+                <SegmentedControlItem value="zh" data-testid="lang-zh">
+                  <SegmentedControlLabel>简体中文</SegmentedControlLabel>
                 </SegmentedControlItem>
-                <SegmentedControlItem value="dark">
-                  <SegmentedControlLabel>Dark</SegmentedControlLabel>
-                </SegmentedControlItem>
-                <SegmentedControlItem value="system">
-                  <SegmentedControlLabel>System</SegmentedControlLabel>
+                <SegmentedControlItem value="en" data-testid="lang-en">
+                  <SegmentedControlLabel>English</SegmentedControlLabel>
                 </SegmentedControlItem>
               </SegmentedControl>
             </CardContent>
@@ -695,11 +753,78 @@ export function SettingsDestination() {
 
           <Card>
             <CardHeader>
-              <CardTitle>macOS 系统通知与 Dock 未读角标</CardTitle>
+              <CardTitle>
+                {t("频道 @提及 回复方式", "Channel @Mention Reply Mode")}
+              </CardTitle>
             </CardHeader>
             <CardContent className="space-y-2.5 pt-2">
               <TextSans size="small" variant="note">
-                当窗口处于后台时，本地 Agent 回复消息、发布产物或运行报错可弹出 macOS 原生通知（点击通知直达对应频道）；Dock 图标也会同步显示总未读数。
+                {t(
+                  "在公共频道中 @提及 本地 Agent 时，默认在该消息的线程 (Thread) 中回复，避免多智能体讨论刷屏主频道（1:1 私聊保持直接回复）。",
+                  "When @mentioning a local Agent in a shared channel, reply inside that message's thread by default to keep the main channel clean (1:1 DMs remain direct).",
+                )}
+              </TextSans>
+              <SegmentedControl
+                value={preferences.replyInThread ? "thread" : "channel"}
+                onValueChange={(v) => {
+                  void window.raftLocal.setPreferences({
+                    replyInThread: v === "thread",
+                  });
+                }}
+              >
+                <SegmentedControlItem value="thread">
+                  <SegmentedControlLabel>
+                    {t("默认在线程中回复", "Reply in thread")}
+                  </SegmentedControlLabel>
+                </SegmentedControlItem>
+                <SegmentedControlItem value="channel">
+                  <SegmentedControlLabel>
+                    {t("直接在主频道回复", "Reply in channel")}
+                  </SegmentedControlLabel>
+                </SegmentedControlItem>
+              </SegmentedControl>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>
+                {t("外观主题 (Raft Design System)", "Appearance (Raft Design System)")}
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="pt-2">
+              <SegmentedControl
+                value={mode}
+                onValueChange={(v) => setMode(v as ThemeMode)}
+              >
+                <SegmentedControlItem value="light">
+                  <SegmentedControlLabel>{t("浅色", "Light")}</SegmentedControlLabel>
+                </SegmentedControlItem>
+                <SegmentedControlItem value="dark">
+                  <SegmentedControlLabel>{t("深色", "Dark")}</SegmentedControlLabel>
+                </SegmentedControlItem>
+                <SegmentedControlItem value="system">
+                  <SegmentedControlLabel>{t("跟随系统", "System")}</SegmentedControlLabel>
+                </SegmentedControlItem>
+              </SegmentedControl>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>
+                {t(
+                  "macOS 系统通知与 Dock 未读角标",
+                  "macOS Notifications & Dock Unread Badge",
+                )}
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-2.5 pt-2">
+              <TextSans size="small" variant="note">
+                {t(
+                  "当窗口处于后台时，本地 Agent 回复消息、发布产物或运行报错可弹出 macOS 原生通知（点击通知直达对应频道）；Dock 图标也会同步显示总未读数。",
+                  "Show native macOS notifications when RaftLocal is in the background and a local Agent replies, publishes an artifact, or hits an error. Dock icon also displays total unread count.",
+                )}
               </TextSans>
               <SegmentedControl
                 value={preferences.desktopNotifications ? "on" : "off"}
@@ -710,10 +835,14 @@ export function SettingsDestination() {
                 }}
               >
                 <SegmentedControlItem value="on">
-                  <SegmentedControlLabel>开启系统通知</SegmentedControlLabel>
+                  <SegmentedControlLabel>
+                    {t("开启系统通知", "Enable notifications")}
+                  </SegmentedControlLabel>
                 </SegmentedControlItem>
                 <SegmentedControlItem value="off">
-                  <SegmentedControlLabel>关闭系统通知</SegmentedControlLabel>
+                  <SegmentedControlLabel>
+                    {t("关闭系统通知", "Disable notifications")}
+                  </SegmentedControlLabel>
                 </SegmentedControlItem>
               </SegmentedControl>
             </CardContent>
@@ -721,11 +850,14 @@ export function SettingsDestination() {
 
           <Card>
             <CardHeader>
-              <CardTitle>100% 本地数据存储</CardTitle>
+              <CardTitle>{t("100% 本地数据存储", "100% Local Data Storage")}</CardTitle>
             </CardHeader>
             <CardContent className="space-y-2 pt-2">
               <TextSans size="small" variant="note">
-                全部频道记录、任务、Artifacts 多版本文件与 Agent 原始会话日志均保存在以下本机目录（无任何云端服务端）：
+                {t(
+                  "全部频道记录、任务、Artifacts 多版本文件与 Agent 原始会话日志均保存在以下本机目录（无任何云端服务端）：",
+                  "All channels, tasks, multi-version artifacts, and raw Agent session logs are stored locally on this Mac with zero cloud backend:",
+                )}
               </TextSans>
               <div className="rounded-md border border-line-seam bg-fill-subtle p-2.5">
                 <TextMono size="code">{dataDir}</TextMono>
@@ -735,12 +867,20 @@ export function SettingsDestination() {
 
           <Card>
             <CardHeader>
-              <CardTitle>运行中的后台常驻进程 ({procs.filter((p) => p.status === "running").length})</CardTitle>
+              <CardTitle>
+                {t(
+                  `运行中的后台常驻进程 (${String(runningCount)})`,
+                  `Running Background Processes (${String(runningCount)})`,
+                )}
+              </CardTitle>
             </CardHeader>
             <CardContent className="space-y-2 pt-2">
               {procs.length === 0 ? (
                 <TextSans size="small" variant="note">
-                  当前没有由本地 Agent 启动的后台服务。
+                  {t(
+                    "当前没有由本地 Agent 启动的后台服务。",
+                    "No background processes started by local Agents.",
+                  )}
                 </TextSans>
               ) : (
                 procs.map((p) => (
@@ -760,7 +900,7 @@ export function SettingsDestination() {
                         variant="outline"
                         onClick={() => void window.raftLocal.stopProc(p.id)}
                       >
-                        Stop
+                        {t("停止", "Stop")}
                       </Button>
                     ) : (
                       <Badge variant="default" appearance="soft">

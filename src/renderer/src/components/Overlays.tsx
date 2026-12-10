@@ -37,12 +37,14 @@ import {
 } from "@shared/models";
 import { RuntimeConfigFields, type RuntimeConfigValue } from "./RuntimeConfigFields";
 import { ActorAvatar } from "./ActorAvatar";
+import { useI18n } from "../i18n";
 import { useWorkspaceStore } from "../store/workspace";
 
 export function CreateAgentDialog() {
   const open = useWorkspaceStore((s) => s.createAgentOpen);
   const setOpen = useWorkspaceStore((s) => s.setCreateAgentOpen);
   const runtimes = useWorkspaceStore((s) => s.runtimes);
+  const { t } = useI18n();
 
   const firstAvailable = runtimes.find((r) => r.available)?.id ?? "claude";
   const [handle, setHandle] = useState("");
@@ -106,7 +108,7 @@ export function CreateAgentDialog() {
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent size="lg">
         <DialogHeader>
-          <DialogTitle>添加本地 Agent</DialogTitle>
+          <DialogTitle>{t("添加本地 Agent", "Add Local Agent")}</DialogTitle>
           <DialogClose />
         </DialogHeader>
         <form
@@ -120,18 +122,20 @@ export function CreateAgentDialog() {
           <DialogBody className="space-y-3.5">
             <div className="grid grid-cols-2 gap-3">
               <Field>
-                <FieldLabel>Handle（用于 @提及）</FieldLabel>
+                <FieldLabel>
+                  {t("Handle（用于 @提及）", "Handle (for @mentions)")}
+                </FieldLabel>
                 <Input
-                  placeholder="例如 architect 或 coder"
+                  placeholder={t("例如 architect 或 coder", "e.g. architect or coder")}
                   value={handle}
                   onChange={(e) => setHandle(e.target.value)}
                   required
                 />
               </Field>
               <Field>
-                <FieldLabel>显示名称</FieldLabel>
+                <FieldLabel>{t("显示名称", "Display name")}</FieldLabel>
                 <Input
-                  placeholder="例如 Architect"
+                  placeholder={t("例如 Architect", "e.g. Architect")}
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                 />
@@ -140,7 +144,7 @@ export function CreateAgentDialog() {
 
             <Field>
               <div className="flex items-center justify-between">
-                <FieldLabel>工作目录 (cwd)</FieldLabel>
+                <FieldLabel>{t("工作目录 (cwd)", "Working directory (cwd)")}</FieldLabel>
                 {cwd !== DEFAULT_AGENT_CWD_TEMPLATE ? (
                   <Button
                     type="button"
@@ -148,7 +152,7 @@ export function CreateAgentDialog() {
                     size="xs"
                     onClick={() => setCwd(DEFAULT_AGENT_CWD_TEMPLATE)}
                   >
-                    使用默认目录
+                    {t("使用默认目录", "Use default directory")}
                   </Button>
                 ) : null}
               </div>
@@ -170,7 +174,7 @@ export function CreateAgentDialog() {
                   }}
                 >
                   <FolderOpen className="mr-1 size-4" />
-                  选择
+                  {t("选择", "Browse")}
                 </Button>
               </div>
             </Field>
@@ -183,19 +187,27 @@ export function CreateAgentDialog() {
             />
 
             <Field>
-              <FieldLabel>角色与职责说明</FieldLabel>
+              <FieldLabel>{t("角色与职责说明", "Role & description")}</FieldLabel>
               <Input
-                placeholder="例如：负责系统架构设计与代码评审"
+                placeholder={t(
+                  "例如：负责系统架构设计与代码评审",
+                  "e.g. Owns architecture design and code reviews",
+                )}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
               />
             </Field>
 
             <Field>
-              <FieldLabel>附加系统提示词（可选）</FieldLabel>
+              <FieldLabel>
+                {t("附加系统提示词（可选）", "Custom instructions (optional)")}
+              </FieldLabel>
               <Textarea
                 rows={3}
-                placeholder="给该 Agent 的专属准则或偏好…"
+                placeholder={t(
+                  "给该 Agent 的专属准则或偏好…",
+                  "Additional guidelines or preferences for this Agent…",
+                )}
                 value={systemPrompt}
                 onChange={(e) => setSystemPrompt(e.target.value)}
               />
@@ -210,7 +222,7 @@ export function CreateAgentDialog() {
 
           <DialogFooter>
             <DialogClose render={<Button variant="outline" size="md" />}>
-              取消
+              {t("取消", "Cancel")}
             </DialogClose>
             <DialogCommit
               form="create-agent-form"
@@ -220,7 +232,7 @@ export function CreateAgentDialog() {
               disabled={!handle.trim() || submitting}
               loading={submitting}
             >
-              创建 Agent
+              {t("创建 Agent", "Create Agent")}
             </DialogCommit>
           </DialogFooter>
         </form>
@@ -235,6 +247,7 @@ export function EditAgentDialog() {
   const setDeletingAgentId = useWorkspaceStore((s) => s.setDeletingAgentId);
   const agents = useWorkspaceStore((s) => s.agents);
   const runtimes = useWorkspaceStore((s) => s.runtimes);
+  const { t } = useI18n();
 
   const agent = agents.find((a) => a.id === editingAgentId) ?? null;
   const open = Boolean(agent);
@@ -309,7 +322,8 @@ export function EditAgentDialog() {
       <DialogContent size="lg">
         <DialogHeader>
           <DialogTitle>
-            编辑本地 Agent {agent ? `(@${agent.handle})` : ""}
+            {t("编辑本地 Agent", "Edit Local Agent")}{" "}
+            {agent ? `(@${agent.handle})` : ""}
           </DialogTitle>
           <DialogClose />
         </DialogHeader>
@@ -324,18 +338,20 @@ export function EditAgentDialog() {
           <DialogBody className="space-y-3.5">
             <div className="grid grid-cols-2 gap-3">
               <Field>
-                <FieldLabel>Handle（用于 @提及）</FieldLabel>
+                <FieldLabel>
+                  {t("Handle（用于 @提及）", "Handle (for @mentions)")}
+                </FieldLabel>
                 <Input
-                  placeholder="例如 architect 或 coder"
+                  placeholder={t("例如 architect 或 coder", "e.g. architect or coder")}
                   value={handle}
                   onChange={(e) => setHandle(e.target.value)}
                   required
                 />
               </Field>
               <Field>
-                <FieldLabel>显示名称</FieldLabel>
+                <FieldLabel>{t("显示名称", "Display name")}</FieldLabel>
                 <Input
-                  placeholder="例如 Architect"
+                  placeholder={t("例如 Architect", "e.g. Architect")}
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                 />
@@ -344,7 +360,7 @@ export function EditAgentDialog() {
 
             <Field>
               <div className="flex items-center justify-between">
-                <FieldLabel>工作目录 (cwd)</FieldLabel>
+                <FieldLabel>{t("工作目录 (cwd)", "Working directory (cwd)")}</FieldLabel>
                 {agent ? (
                   <Button
                     type="button"
@@ -352,7 +368,7 @@ export function EditAgentDialog() {
                     size="xs"
                     onClick={() => setCwd(`~/.raft_local/agent/${agent.id}`)}
                   >
-                    使用默认目录
+                    {t("使用默认目录", "Use default directory")}
                   </Button>
                 ) : null}
               </div>
@@ -376,7 +392,7 @@ export function EditAgentDialog() {
                   }}
                 >
                   <FolderOpen className="mr-1 size-4" />
-                  选择
+                  {t("选择", "Browse")}
                 </Button>
               </div>
             </Field>
@@ -389,19 +405,27 @@ export function EditAgentDialog() {
             />
 
             <Field>
-              <FieldLabel>角色与职责说明</FieldLabel>
+              <FieldLabel>{t("角色与职责说明", "Role & description")}</FieldLabel>
               <Input
-                placeholder="例如：负责系统架构设计与代码评审"
+                placeholder={t(
+                  "例如：负责系统架构设计与代码评审",
+                  "e.g. Owns architecture design and code reviews",
+                )}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
               />
             </Field>
 
             <Field>
-              <FieldLabel>附加系统提示词（可选）</FieldLabel>
+              <FieldLabel>
+                {t("附加系统提示词（可选）", "Custom instructions (optional)")}
+              </FieldLabel>
               <Textarea
                 rows={3}
-                placeholder="给该 Agent 的专属准则或偏好…"
+                placeholder={t(
+                  "给该 Agent 的专属准则或偏好…",
+                  "Additional guidelines or preferences for this Agent…",
+                )}
                 value={systemPrompt}
                 onChange={(e) => setSystemPrompt(e.target.value)}
               />
@@ -428,7 +452,7 @@ export function EditAgentDialog() {
                 }}
               >
                 <Trash2 className="mr-1 size-3.5" />
-                删除 Agent
+                {t("删除 Agent", "Delete Agent")}
               </Button>
             ) : (
               <span />
@@ -436,7 +460,7 @@ export function EditAgentDialog() {
 
             <div className="flex items-center gap-2">
               <DialogClose render={<Button variant="outline" size="md" />}>
-                取消
+                {t("取消", "Cancel")}
               </DialogClose>
               <DialogCommit
                 form="edit-agent-form"
@@ -446,7 +470,7 @@ export function EditAgentDialog() {
                 disabled={!handle.trim() || submitting}
                 loading={submitting}
               >
-                保存修改
+                {t("保存修改", "Save changes")}
               </DialogCommit>
             </div>
           </DialogFooter>
@@ -461,6 +485,7 @@ export function DeleteAgentDialog() {
   const setDeletingAgentId = useWorkspaceStore((s) => s.setDeletingAgentId);
   const agents = useWorkspaceStore((s) => s.agents);
   const [deleting, setDeleting] = useState(false);
+  const { t } = useI18n();
 
   const agent = agents.find((a) => a.id === deletingAgentId) ?? null;
   const open = Boolean(agent);
@@ -490,29 +515,35 @@ export function DeleteAgentDialog() {
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>
-            确认删除本地 Agent {agent ? `${agent.name} (@${agent.handle})` : ""}？
+            {t(
+              `确认删除本地 Agent ${agent ? `${agent.name} (@${agent.handle})` : ""}？`,
+              `Delete local Agent ${agent ? `${agent.name} (@${agent.handle})` : ""}?`,
+            )}
           </AlertDialogTitle>
         </AlertDialogHeader>
         <AlertDialogBody>
           <AlertDialogDescription>
             {helperText(
-              `删除后会终止该 Agent 的本地会话与后台进程，移除私聊频道并释放 @${agent?.handle ?? ""}；公共频道里它已发送的历史消息与产物会保留。`,
+              t(
+                `删除后会终止该 Agent 的本地会话与后台进程，移除私聊频道并释放 @${agent?.handle ?? ""}；公共频道里它已发送的历史消息与产物会保留。`,
+                `Stops this Agent's active sessions and background jobs, removes its DM channel, and frees @${agent?.handle ?? ""}. Messages and artifacts already posted in shared channels remain intact.`,
+              ),
               { why: "consequence", about: "agent" },
             )}
           </AlertDialogDescription>
         </AlertDialogBody>
         <AlertDialogFooter>
           <AlertDialogCancel variant="outline" size="md">
-            取消
+            {t("取消", "Cancel")}
           </AlertDialogCancel>
           <AlertDialogAction
             variant="danger"
             size="md"
             loading={deleting}
-            loadingLabel="正在删除 Agent"
+            loadingLabel={t("正在删除 Agent", "Deleting Agent")}
             onClick={() => void handleDelete()}
           >
-            确认删除
+            {t("确认删除", "Delete")}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
@@ -525,6 +556,7 @@ export function CreateChannelDialog() {
   const setOpen = useWorkspaceStore((s) => s.setCreateChannelOpen);
   const agents = useWorkspaceStore((s) => s.agents);
   const selectChannel = useWorkspaceStore((s) => s.selectChannel);
+  const { t } = useI18n();
 
   const [slug, setSlug] = useState("");
   const [description, setDescription] = useState("");
@@ -568,7 +600,7 @@ export function CreateChannelDialog() {
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent size="md">
         <DialogHeader>
-          <DialogTitle>新建本地频道</DialogTitle>
+          <DialogTitle>{t("新建本地频道", "Create Local Channel")}</DialogTitle>
           <DialogClose />
         </DialogHeader>
         <form
@@ -580,25 +612,33 @@ export function CreateChannelDialog() {
         >
           <DialogBody className="space-y-3">
             <Field>
-              <FieldLabel>频道标识 (#slug)</FieldLabel>
+              <FieldLabel>{t("频道标识 (#slug)", "Channel slug (#slug)")}</FieldLabel>
               <Input
-                placeholder="例如 raft-local-dev"
+                placeholder={t("例如 raft-local-dev", "e.g. raft-local-dev")}
                 value={slug}
                 onChange={(e) => setSlug(e.target.value)}
                 required
               />
             </Field>
             <Field>
-              <FieldLabel>用途描述</FieldLabel>
+              <FieldLabel>{t("用途描述", "Description")}</FieldLabel>
               <Input
-                placeholder="这个频道主要讨论什么项目或模块…"
+                placeholder={t(
+                  "这个频道主要讨论什么项目或模块…",
+                  "What project or topic is this channel for…",
+                )}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
               />
             </Field>
             {agents.length > 0 ? (
               <Field>
-                <FieldLabel>邀请本地 Agent 加入频道（可选，默认不自动加入）</FieldLabel>
+                <FieldLabel>
+                  {t(
+                    "邀请本地 Agent 加入频道（仅受邀成员可被 @唤醒）",
+                    "Invite local Agents (only invited members can be @mentioned)",
+                  )}
+                </FieldLabel>
                 <ScrollArea className="max-h-44 pt-1" contentClassName="space-y-1.5">
                   {agents.map((ag) => {
                     const checked = selectedAgentIds.includes(ag.id);
@@ -639,7 +679,7 @@ export function CreateChannelDialog() {
           </DialogBody>
           <DialogFooter>
             <DialogClose render={<Button variant="outline" size="md" />}>
-              取消
+              {t("取消", "Cancel")}
             </DialogClose>
             <DialogCommit
               form="create-channel-form"
@@ -648,7 +688,7 @@ export function CreateChannelDialog() {
               size="md"
               disabled={!slug.trim()}
             >
-              创建频道
+              {t("创建频道", "Create channel")}
             </DialogCommit>
           </DialogFooter>
         </form>
@@ -663,6 +703,7 @@ export function ChannelMembersDialog() {
   const channels = useWorkspaceStore((s) => s.channels);
   const agents = useWorkspaceStore((s) => s.agents);
   const setCreateAgentOpen = useWorkspaceStore((s) => s.setCreateAgentOpen);
+  const { t } = useI18n();
 
   const channel = channels.find((c) => c.id === channelId) ?? null;
   const open = Boolean(channel);
@@ -691,14 +732,20 @@ export function ChannelMembersDialog() {
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <UserPlus className="size-4" />
-            <span>管理频道成员 {channel ? `#${channel.slug}` : ""}</span>
+            <span>
+              {t("管理频道成员", "Manage Channel Members")}{" "}
+              {channel ? `#${channel.slug}` : ""}
+            </span>
           </DialogTitle>
           <DialogClose />
         </DialogHeader>
         <DialogBody className="space-y-3">
           <div className="flex items-center justify-between">
             <TextSans size="small" variant="note">
-              点击邀请或移出此频道的本地 Agent：
+              {t(
+                "只有加入该频道的 Agent 才能在此频道被 @唤醒：",
+                "Only Agents invited to this channel can be @mentioned and woken here:",
+              )}
             </TextSans>
             <Button
               size="xs"
@@ -709,14 +756,17 @@ export function ChannelMembersDialog() {
               }}
             >
               <Plus className="mr-1 size-3.5" />
-              新建 Agent
+              {t("新建 Agent", "New Agent")}
             </Button>
           </div>
 
           {agents.length === 0 ? (
             <div className="rounded-lg border border-line-seam py-8 text-center">
               <TextSans size="small" variant="note">
-                还没有创建本地 Agent，请先点击右上角「新建 Agent」
+                {t(
+                  "还没有创建本地 Agent，请先点击右上角「新建 Agent」",
+                  "No local Agents yet. Click \"New Agent\" above to create one.",
+                )}
               </TextSans>
             </div>
           ) : (
@@ -756,7 +806,9 @@ export function ChannelMembersDialog() {
                       variant={inChannel ? "outline" : "primary"}
                       onClick={() => toggleMember(ag.id)}
                     >
-                      {inChannel ? "移出频道" : "邀请加入"}
+                      {inChannel
+                        ? t("移出频道", "Remove")
+                        : t("邀请加入", "Invite")}
                     </Button>
                   </div>
                 );
@@ -766,7 +818,7 @@ export function ChannelMembersDialog() {
         </DialogBody>
         <DialogFooter>
           <DialogClose render={<Button variant="primary" size="md" />}>
-            完成
+            {t("完成", "Done")}
           </DialogClose>
         </DialogFooter>
       </DialogContent>
@@ -779,6 +831,7 @@ export function EditChannelDialog() {
   const setEditingChannelId = useWorkspaceStore((s) => s.setEditingChannelId);
   const setDeletingChannelId = useWorkspaceStore((s) => s.setDeletingChannelId);
   const channels = useWorkspaceStore((s) => s.channels);
+  const { t } = useI18n();
 
   const channel = channels.find((c) => c.id === editingChannelId) ?? null;
   const open = Boolean(channel);
@@ -829,7 +882,7 @@ export function EditChannelDialog() {
       <DialogContent size="sm">
         <DialogHeader>
           <DialogTitle>
-            编辑频道 {channel ? `#${channel.slug}` : ""}
+            {t("编辑频道", "Edit Channel")} {channel ? `#${channel.slug}` : ""}
           </DialogTitle>
           <DialogClose />
         </DialogHeader>
@@ -842,7 +895,7 @@ export function EditChannelDialog() {
         >
           <DialogBody className="space-y-3">
             <Field>
-              <FieldLabel>频道标识 (#slug)</FieldLabel>
+              <FieldLabel>{t("频道标识 (#slug)", "Channel slug (#slug)")}</FieldLabel>
               <Input
                 value={slug}
                 disabled={isGeneral}
@@ -851,9 +904,12 @@ export function EditChannelDialog() {
               />
             </Field>
             <Field>
-              <FieldLabel>用途描述</FieldLabel>
+              <FieldLabel>{t("用途描述", "Description")}</FieldLabel>
               <Input
-                placeholder="这个频道主要讨论什么项目或模块…"
+                placeholder={t(
+                  "这个频道主要讨论什么项目或模块…",
+                  "What project or topic is this channel for…",
+                )}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
               />
@@ -878,7 +934,7 @@ export function EditChannelDialog() {
                 }}
               >
                 <Trash2 className="mr-1 size-3.5" />
-                删除频道
+                {t("删除频道", "Delete channel")}
               </Button>
             ) : (
               <span />
@@ -886,7 +942,7 @@ export function EditChannelDialog() {
 
             <div className="flex items-center gap-2">
               <DialogClose render={<Button variant="outline" size="md" />}>
-                取消
+                {t("取消", "Cancel")}
               </DialogClose>
               <DialogCommit
                 form="edit-channel-form"
@@ -896,7 +952,7 @@ export function EditChannelDialog() {
                 disabled={!slug.trim() || submitting}
                 loading={submitting}
               >
-                保存修改
+                {t("保存修改", "Save changes")}
               </DialogCommit>
             </div>
           </DialogFooter>
@@ -911,6 +967,7 @@ export function DeleteChannelDialog() {
   const setDeletingChannelId = useWorkspaceStore((s) => s.setDeletingChannelId);
   const channels = useWorkspaceStore((s) => s.channels);
   const [deleting, setDeleting] = useState(false);
+  const { t } = useI18n();
 
   const channel = channels.find((c) => c.id === deletingChannelId) ?? null;
   const open = Boolean(channel);
@@ -940,29 +997,35 @@ export function DeleteChannelDialog() {
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>
-            确认删除频道 {channel ? `#${channel.slug}` : ""}？
+            {t(
+              `确认删除频道 ${channel ? `#${channel.slug}` : ""}？`,
+              `Delete channel ${channel ? `#${channel.slug}` : ""}?`,
+            )}
           </AlertDialogTitle>
         </AlertDialogHeader>
         <AlertDialogBody>
           <AlertDialogDescription>
             {helperText(
-              `删除后将一并清除 #${channel?.slug ?? ""} 内的全部消息、任务与关联产物，操作不可恢复。`,
+              t(
+                `删除后将一并清除 #${channel?.slug ?? ""} 内的全部消息、任务与关联产物，操作不可恢复。`,
+                `Permanently removes all messages, tasks, and artifacts inside #${channel?.slug ?? ""}. This action cannot be undone.`,
+              ),
               { why: "consequence", about: "channel" },
             )}
           </AlertDialogDescription>
         </AlertDialogBody>
         <AlertDialogFooter>
           <AlertDialogCancel variant="outline" size="md">
-            取消
+            {t("取消", "Cancel")}
           </AlertDialogCancel>
           <AlertDialogAction
             variant="danger"
             size="md"
             loading={deleting}
-            loadingLabel="正在删除频道"
+            loadingLabel={t("正在删除频道", "Deleting channel")}
             onClick={() => void handleDelete()}
           >
-            确认删除
+            {t("确认删除", "Delete")}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
@@ -970,27 +1033,50 @@ export function DeleteChannelDialog() {
   );
 }
 
+const DEFAULT_MD_ZH = "# 新协作文档\n\n在这里记录方案或交给 `@agent` 持续迭代。\n";
+const DEFAULT_MD_EN =
+  "# Collaborative Document\n\nDraft specs here or hand off to `@agent` for iterative revisions.\n";
+const DEFAULT_HTML_ZH =
+  "<!doctype html>\n<html>\n<head>\n  <meta charset=\"utf-8\" />\n  <style>\n    body { font-family: system-ui, sans-serif; padding: 24px; }\n  </style>\n</head>\n<body>\n  <h2>本地交互原型预览</h2>\n  <p>可在侧栏直接编辑新版本，或在底部批注让 @agent 修改。</p>\n</body>\n</html>\n";
+const DEFAULT_HTML_EN =
+  "<!doctype html>\n<html>\n<head>\n  <meta charset=\"utf-8\" />\n  <style>\n    body { font-family: system-ui, sans-serif; padding: 24px; }\n  </style>\n</head>\n<body>\n  <h2>Interactive Local Prototype</h2>\n  <p>Edit new revisions inline or leave feedback below to wake @agent.</p>\n</body>\n</html>\n";
+
 export function CreateArtifactDialog() {
   const open = useWorkspaceStore((s) => s.createArtifactOpen);
   const setOpen = useWorkspaceStore((s) => s.setCreateArtifactOpen);
   const activeChannelId = useWorkspaceStore((s) => s.activeChannelId);
   const openArtifact = useWorkspaceStore((s) => s.openArtifact);
+  const { isZh, t } = useI18n();
 
   const [title, setTitle] = useState("");
   const [kind, setKind] = useState<ArtifactKind>("markdown");
-  const [contentText, setContentText] = useState(
-    "# 新协作文档\n\n在这里记录方案或交给 `@agent` 持续迭代。\n",
-  );
+  const [contentText, setContentText] = useState(isZh ? DEFAULT_MD_ZH : DEFAULT_MD_EN);
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (open && !title.trim()) {
+      setContentText(
+        kind === "html"
+          ? isZh
+            ? DEFAULT_HTML_ZH
+            : DEFAULT_HTML_EN
+          : isZh
+            ? DEFAULT_MD_ZH
+            : DEFAULT_MD_EN,
+      );
+    }
+  }, [open, isZh, kind, title]);
 
   const switchKind = (nextKind: ArtifactKind) => {
     setKind(nextKind);
-    if (nextKind === "html" && contentText.startsWith("# 新协作文档")) {
-      setContentText(
-        "<!doctype html>\n<html>\n<head>\n  <meta charset=\"utf-8\" />\n  <style>\n    body { font-family: system-ui, sans-serif; padding: 24px; }\n  </style>\n</head>\n<body>\n  <h2>本地交互原型预览</h2>\n  <p>可在侧栏直接编辑新版本，或在底部批注让 @agent 修改。</p>\n</body>\n</html>\n",
-      );
-    } else if (nextKind === "markdown" && contentText.startsWith("<!doctype html>")) {
-      setContentText("# 新协作文档\n\n在这里记录方案或交给 `@agent` 持续迭代。\n");
+    const isStarterMd =
+      contentText === DEFAULT_MD_ZH || contentText === DEFAULT_MD_EN;
+    const isStarterHtml =
+      contentText === DEFAULT_HTML_ZH || contentText === DEFAULT_HTML_EN;
+    if (nextKind === "html" && isStarterMd) {
+      setContentText(isZh ? DEFAULT_HTML_ZH : DEFAULT_HTML_EN);
+    } else if (nextKind === "markdown" && isStarterHtml) {
+      setContentText(isZh ? DEFAULT_MD_ZH : DEFAULT_MD_EN);
     }
   };
 
@@ -1004,7 +1090,7 @@ export function CreateArtifactDialog() {
         title: title.trim(),
         kind,
         contentText,
-        note: "初始版本",
+        note: t("初始版本", "Initial version"),
       });
       setTitle("");
       (document.activeElement as HTMLElement | null)?.blur?.();
@@ -1019,7 +1105,9 @@ export function CreateArtifactDialog() {
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent size="lg">
         <DialogHeader>
-          <DialogTitle>新建协作产物 (Artifact)</DialogTitle>
+          <DialogTitle>
+            {t("新建协作产物 (Artifact)", "New Collaborative Artifact")}
+          </DialogTitle>
           <DialogClose />
         </DialogHeader>
         <form
@@ -1032,16 +1120,19 @@ export function CreateArtifactDialog() {
           <DialogBody className="space-y-3">
             <div className="grid grid-cols-2 gap-3">
               <Field>
-                <FieldLabel>产物标题</FieldLabel>
+                <FieldLabel>{t("产物标题", "Artifact title")}</FieldLabel>
                 <Input
-                  placeholder="例如 架构设计稿 或 交互原型"
+                  placeholder={t(
+                    "例如 架构设计稿 或 交互原型",
+                    "e.g. Architecture Spec or Interactive Prototype",
+                  )}
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   required
                 />
               </Field>
               <Field>
-                <FieldLabel>类型</FieldLabel>
+                <FieldLabel>{t("类型", "Format")}</FieldLabel>
                 <div className="flex gap-2 pt-1">
                   <Button
                     type="button"
@@ -1049,7 +1140,7 @@ export function CreateArtifactDialog() {
                     variant={kind === "markdown" ? "accent" : "outline"}
                     onClick={() => switchKind("markdown")}
                   >
-                    Markdown 文档
+                    {t("Markdown 文档", "Markdown")}
                   </Button>
                   <Button
                     type="button"
@@ -1057,14 +1148,14 @@ export function CreateArtifactDialog() {
                     variant={kind === "html" ? "accent" : "outline"}
                     onClick={() => switchKind("html")}
                   >
-                    HTML 沙箱页面
+                    {t("HTML 沙箱页面", "HTML Sandbox")}
                   </Button>
                 </div>
               </Field>
             </div>
 
             <Field>
-              <FieldLabel>初始内容</FieldLabel>
+              <FieldLabel>{t("初始内容", "Initial content")}</FieldLabel>
               <Textarea
                 rows={8}
                 value={contentText}
@@ -1075,7 +1166,7 @@ export function CreateArtifactDialog() {
           </DialogBody>
           <DialogFooter>
             <DialogClose render={<Button variant="outline" size="md" />}>
-              取消
+              {t("取消", "Cancel")}
             </DialogClose>
             <DialogCommit
               form="create-artifact-form"
@@ -1085,7 +1176,7 @@ export function CreateArtifactDialog() {
               disabled={!title.trim() || submitting}
               loading={submitting}
             >
-              发布 v1
+              {t("发布 v1", "Publish v1")}
             </DialogCommit>
           </DialogFooter>
         </form>
@@ -1101,6 +1192,7 @@ export function CreateTaskDialog() {
   const channels = useWorkspaceStore((s) => s.channels);
   const agents = useWorkspaceStore((s) => s.agents);
   const openTaskDetail = useWorkspaceStore((s) => s.openTaskDetail);
+  const { t } = useI18n();
 
   const publicChannels = channels.filter((c) => c.kind === "channel");
   const [channelId, setChannelId] = useState(
@@ -1112,9 +1204,28 @@ export function CreateTaskDialog() {
 
   useEffect(() => {
     if (open && activeChannelId) {
-      setChannelId(activeChannelId);
+      const activeIsPublic = publicChannels.some((c) => c.id === activeChannelId);
+      if (activeIsPublic) {
+        setChannelId(activeChannelId);
+      }
     }
-  }, [open, activeChannelId]);
+  }, [open, activeChannelId, publicChannels]);
+
+  const selectedChannel =
+    publicChannels.find((c) => c.id === channelId) ?? publicChannels[0] ?? null;
+  const channelAgents = agents.filter((a) =>
+    Boolean(selectedChannel?.memberIds.includes(a.id)),
+  );
+
+  useEffect(() => {
+    if (
+      assigneeId &&
+      assigneeId !== "me" &&
+      !channelAgents.some((a) => a.id === assigneeId)
+    ) {
+      setAssigneeId(null);
+    }
+  }, [assigneeId, channelAgents]);
 
   const handleSubmit = async () => {
     if (!title.trim()) return;
@@ -1135,7 +1246,7 @@ export function CreateTaskDialog() {
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent size="md">
         <DialogHeader>
-          <DialogTitle>新建任务</DialogTitle>
+          <DialogTitle>{t("新建任务", "Create Task")}</DialogTitle>
           <DialogClose />
         </DialogHeader>
         <form
@@ -1147,7 +1258,7 @@ export function CreateTaskDialog() {
         >
           <DialogBody className="space-y-3">
             <Field>
-              <FieldLabel>所属频道</FieldLabel>
+              <FieldLabel>{t("所属频道", "Channel")}</FieldLabel>
               <div className="flex flex-wrap gap-1.5 pt-1">
                 {publicChannels.map((ch) => (
                   <Button
@@ -1164,9 +1275,9 @@ export function CreateTaskDialog() {
             </Field>
 
             <Field>
-              <FieldLabel>任务标题</FieldLabel>
+              <FieldLabel>{t("任务标题", "Task title")}</FieldLabel>
               <Input
-                placeholder="要完成什么具体工作…"
+                placeholder={t("要完成什么具体工作…", "What needs to be done…")}
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 required
@@ -1174,7 +1285,7 @@ export function CreateTaskDialog() {
             </Field>
 
             <Field>
-              <FieldLabel>详细要求（可选）</FieldLabel>
+              <FieldLabel>{t("详细要求（可选）", "Details (optional)")}</FieldLabel>
               <Textarea
                 rows={3}
                 value={description}
@@ -1183,15 +1294,20 @@ export function CreateTaskDialog() {
             </Field>
 
             <Field>
-              <FieldLabel>指派给（指派给 Agent 会立即唤醒它开始处理）</FieldLabel>
-              <div className="flex flex-wrap gap-1.5 pt-1">
+              <FieldLabel>
+                {t(
+                  "指派给（仅限该频道内的成员，指派给 Agent 会立即唤醒它）",
+                  "Assignee (channel members only; assigning an Agent wakes it immediately)",
+                )}
+              </FieldLabel>
+              <div className="flex flex-wrap items-center gap-1.5 pt-1">
                 <Button
                   type="button"
                   size="xs"
                   variant={assigneeId === null ? "accent" : "outline"}
                   onClick={() => setAssigneeId(null)}
                 >
-                  暂不指派
+                  {t("暂不指派", "Unassigned")}
                 </Button>
                 <Button
                   type="button"
@@ -1199,9 +1315,9 @@ export function CreateTaskDialog() {
                   variant={assigneeId === "me" ? "accent" : "outline"}
                   onClick={() => setAssigneeId("me")}
                 >
-                  You
+                  {t("你", "You")}
                 </Button>
-                {agents.map((ag) => (
+                {channelAgents.map((ag) => (
                   <Button
                     key={ag.id}
                     type="button"
@@ -1217,7 +1333,7 @@ export function CreateTaskDialog() {
           </DialogBody>
           <DialogFooter>
             <DialogClose render={<Button variant="outline" size="md" />}>
-              取消
+              {t("取消", "Cancel")}
             </DialogClose>
             <DialogCommit
               form="create-task-form"
@@ -1226,7 +1342,7 @@ export function CreateTaskDialog() {
               size="md"
               disabled={!title.trim()}
             >
-              创建任务
+              {t("创建任务", "Create task")}
             </DialogCommit>
           </DialogFooter>
         </form>
@@ -1240,6 +1356,7 @@ export function SearchDialog() {
   const setOpen = useWorkspaceStore((s) => s.setSearchOpen);
   const selectChannel = useWorkspaceStore((s) => s.selectChannel);
   const openThread = useWorkspaceStore((s) => s.openThread);
+  const { t } = useI18n();
 
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<SearchHit[]>([]);
@@ -1263,14 +1380,17 @@ export function SearchDialog() {
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Search className="size-4" />
-            <span>搜索本地消息 (FTS5)</span>
+            <span>{t("搜索本地消息 (FTS5)", "Search Local Messages (FTS5)")}</span>
           </DialogTitle>
           <DialogClose />
         </DialogHeader>
         <DialogBody className="space-y-3">
           <Input
             autoFocus
-            placeholder="输入关键词搜索所有频道、私信和线程…"
+            placeholder={t(
+              "输入关键词搜索所有频道、私信和线程…",
+              "Search across all channels, DMs, and threads…",
+            )}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -1279,7 +1399,7 @@ export function SearchDialog() {
             {query.trim() && hits.length === 0 ? (
               <div className="py-8 text-center">
                 <TextSans size="small" variant="note">
-                  未找到匹配「{query}」的消息
+                  {t(`未找到匹配「${query}」的消息`, `No messages matching "${query}"`)}
                 </TextSans>
               </div>
             ) : (
@@ -1304,7 +1424,7 @@ export function SearchDialog() {
                         #{h.channelSlug}
                       </Badge>
                       <TextMono size="meta">
-                        {h.authorId === "me" ? "You" : h.authorId}
+                        {h.authorId === "me" ? t("你", "You") : h.authorId}
                       </TextMono>
                     </div>
                     <TextMono size="meta" variant="note">

@@ -96,11 +96,14 @@ import { ActorAvatar } from "./ActorAvatar";
 import { ChatComposer } from "./ChatComposer";
 import { MarkdownView } from "./MarkdownView";
 import { MessageStream } from "./MessageStream";
+import { useI18n } from "../i18n";
 import { useWorkspaceStore } from "../store/workspace";
 
 const ARTIFACT_PORTHOLE_CONFIG = presets.artifact({
   egress: LIBRARY_CDNS,
 });
+
+const DEFAULT_GENERAL_ZH_DESC = "你与本地 Agent 团队的默认协作频道";
 
 const EMPTY_MESSAGES: ChatMessage[] = [];
 const EMPTY_IDS: string[] = [];
@@ -142,6 +145,7 @@ export function RightSideColumn() {
 
 function ThreadColumn({ rootMessageId }: { rootMessageId: string }) {
   const activeChannelId = useWorkspaceStore((s) => s.activeChannelId);
+  const channels = useWorkspaceStore((s) => s.channels);
   const agents = useWorkspaceStore((s) => s.agents);
   const threadMessages = useWorkspaceStore(
     (s) => s.threadMessagesByRoot[rootMessageId] ?? EMPTY_MESSAGES,
@@ -154,6 +158,13 @@ function ThreadColumn({ rootMessageId }: { rootMessageId: string }) {
   const openAgentProfile = useWorkspaceStore((s) => s.openAgentProfile);
   const openArtifact = useWorkspaceStore((s) => s.openArtifact);
   const openTaskDetail = useWorkspaceStore((s) => s.openTaskDetail);
+  const { t } = useI18n();
+
+  const activeChannel = channels.find((c) => c.id === activeChannelId) ?? null;
+  const channelAgents =
+    activeChannel?.kind === "dm" && activeChannel.dmAgentId
+      ? agents.filter((a) => a.id === activeChannel.dmAgentId)
+      : agents.filter((a) => Boolean(activeChannel?.memberIds.includes(a.id)));
 
   const rootMsg = threadMessages[0] ?? null;
   const replies = threadMessages.slice(1);
@@ -165,12 +176,12 @@ function ThreadColumn({ rootMessageId }: { rootMessageId: string }) {
     <ThreadPanelRoot className="flex h-full flex-col border-l border-line-seam">
       <ThreadPanelHeader>
         <ThreadPanelContent>
-          <ThreadPanelTitle>Thread</ThreadPanelTitle>
+          <ThreadPanelTitle>{t("线程", "Thread")}</ThreadPanelTitle>
         </ThreadPanelContent>
         <ThreadPanelActions>
           <PanelAction
-            aria-label="关闭线程"
-            title="关闭"
+            aria-label={t("关闭线程", "Close thread")}
+            title={t("关闭", "Close")}
             onClick={() => setRightColumn(null)}
           >
             <X className="size-4" />
@@ -194,7 +205,10 @@ function ThreadColumn({ rootMessageId }: { rootMessageId: string }) {
           ) : null}
 
           <ThreadPanelReplyCount className="px-4 py-1.5">
-            {replies.length} 条回复
+            {t(
+              `${String(replies.length)} 条回复`,
+              `${String(replies.length)} ${replies.length === 1 ? "reply" : "replies"}`,
+            )}
           </ThreadPanelReplyCount>
 
           {replies.length > 0 || threadStreams.length > 0 ? (
@@ -217,8 +231,15 @@ function ThreadColumn({ rootMessageId }: { rootMessageId: string }) {
       {activeChannelId ? (
         <ThreadPanelFooter>
           <ChatComposer
-            placeholder="在线程中回复，@handle 可继续唤醒对应 Agent…"
-            agents={agents}
+            placeholder={
+              channelAgents.length > 0
+                ? t(
+                    "在线程中回复，@handle 可继续唤醒频道内的 Agent…",
+                    "Reply in thread, @handle to wake a channel Agent…",
+                  )
+                : t("在线程中回复…", "Reply in thread…")
+            }
+            agents={channelAgents}
             workingAgentIds={workingIds}
             onOpenAgent={(id) => void openAgentProfile(id)}
             onSend={async (bodyMd, _asTask, attachments) => {
@@ -244,13 +265,14 @@ function ChannelTasksColumn() {
   const setRightColumn = useWorkspaceStore((s) => s.setRightColumn);
   const openTaskDetail = useWorkspaceStore((s) => s.openTaskDetail);
   const setCreateTaskOpen = useWorkspaceStore((s) => s.setCreateTaskOpen);
+  const { t } = useI18n();
 
   const [tab, setTab] = useState<"all" | "mine">("all");
   const channel = channels.find((c) => c.id === activeChannelId);
   const channelTasks = tasks.filter(
-    (t) =>
-      t.channelId === activeChannelId &&
-      (tab === "all" || t.assigneeId === "me" || t.creatorId === "me"),
+    (item) =>
+      item.channelId === activeChannelId &&
+      (tab === "all" || item.assigneeId === "me" || item.creatorId === "me"),
   );
 
   return (
@@ -258,20 +280,22 @@ function ChannelTasksColumn() {
       <PanelHeader>
         <PanelHeaderContent>
           <PanelHeading>
-            <PanelTitle>Tasks · #{channel?.slug ?? ""}</PanelTitle>
+            <PanelTitle>
+              {t("任务", "Tasks")} · #{channel?.slug ?? ""}
+            </PanelTitle>
           </PanelHeading>
         </PanelHeaderContent>
         <PanelActions>
           <PanelAction
-            aria-label="新建任务"
-            title="新建任务"
+            aria-label={t("新建任务", "New task")}
+            title={t("新建任务", "New task")}
             onClick={() => setCreateTaskOpen(true)}
           >
             <Plus className="size-4" />
           </PanelAction>
           <PanelAction
-            aria-label="关闭任务栏"
-            title="关闭"
+            aria-label={t("关闭任务栏", "Close tasks")}
+            title={t("关闭", "Close")}
             onClick={() => setRightColumn(null)}
           >
             <X className="size-4" />
@@ -285,10 +309,12 @@ function ChannelTasksColumn() {
           onValueChange={(v) => setTab(v as "all" | "mine")}
         >
           <SegmentedControlItem value="all">
-            <SegmentedControlLabel>All ({channelTasks.length})</SegmentedControlLabel>
+            <SegmentedControlLabel>
+              {t(`全部 (${String(channelTasks.length)})`, `All (${String(channelTasks.length)})`)}
+            </SegmentedControlLabel>
           </SegmentedControlItem>
           <SegmentedControlItem value="mine">
-            <SegmentedControlLabel>For me</SegmentedControlLabel>
+            <SegmentedControlLabel>{t("与我相关", "For me")}</SegmentedControlLabel>
           </SegmentedControlItem>
         </SegmentedControl>
       </div>
@@ -301,44 +327,50 @@ function ChannelTasksColumn() {
                 <EmptyStateIcon>
                   <ListTodo className="size-5" />
                 </EmptyStateIcon>
-                <EmptyStateTitle>当前频道还没有任务</EmptyStateTitle>
+                <EmptyStateTitle>
+                  {t("当前频道还没有任务", "No tasks in this channel yet")}
+                </EmptyStateTitle>
               </EmptyStateContent>
             </EmptyState>
           ) : (
-            channelTasks.map((t) => {
+            channelTasks.map((item) => {
+              const assignedAgent = agents.find((a) => a.id === item.assigneeId);
               const assignee =
-                t.assigneeId === "me"
-                  ? "You"
-                  : agents.find((a) => a.id === t.assigneeId)?.handle
-                    ? `@${agents.find((a) => a.id === t.assigneeId)!.handle}`
-                    : "Unassigned";
+                item.assigneeId === "me"
+                  ? t("你", "You")
+                  : assignedAgent
+                    ? `@${assignedAgent.handle}`
+                    : t("未指派", "Unassigned");
               return (
                 <TaskCard
-                  key={t.id}
+                  key={item.id}
                   className="cursor-pointer"
-                  onClick={() => void openTaskDetail(t.id)}
+                  onClick={() => void openTaskDetail(item.id)}
                 >
                   <TaskCardRow>
                     <TaskCardStatus
-                      status={toRaftUiTaskStatus(t.status)}
+                      status={toRaftUiTaskStatus(item.status)}
                       onClick={(e) => {
                         e.stopPropagation();
                         void window.raftLocal.updateTask({
-                          taskId: t.id,
-                          status: NEXT_STATUS[t.status],
+                          taskId: item.id,
+                          status: NEXT_STATUS[item.status],
                         });
                       }}
                     />
                     <TaskCardBody>
-                      <TaskCardTitle>{t.title}</TaskCardTitle>
+                      <TaskCardTitle>{item.title}</TaskCardTitle>
                       <TaskCardMeta className="flex items-center gap-2">
-                        <TaskCardNumber>#{t.number}</TaskCardNumber>
+                        <TaskCardNumber>#{item.number}</TaskCardNumber>
                         <Badge variant="default" appearance="outline">
                           {assignee}
                         </Badge>
-                        {t.replyCount > 0 ? (
+                        {item.replyCount > 0 ? (
                           <TextMono size="meta" variant="note">
-                            {t.replyCount} replies
+                            {t(
+                              `${String(item.replyCount)} 条回复`,
+                              `${String(item.replyCount)} ${item.replyCount === 1 ? "reply" : "replies"}`,
+                            )}
                           </TextMono>
                         ) : null}
                       </TaskCardMeta>
@@ -356,6 +388,7 @@ function ChannelTasksColumn() {
 
 function TaskDetailColumn({ taskId }: { taskId: string }) {
   const tasks = useWorkspaceStore((s) => s.tasks);
+  const channels = useWorkspaceStore((s) => s.channels);
   const agents = useWorkspaceStore((s) => s.agents);
   const taskMessages = useWorkspaceStore(
     (s) => s.taskMessagesByTask[taskId] ?? EMPTY_MESSAGES,
@@ -363,8 +396,9 @@ function TaskDetailColumn({ taskId }: { taskId: string }) {
   const allLiveStreams = useWorkspaceStore((s) => s.liveStreams);
   const setRightColumn = useWorkspaceStore((s) => s.setRightColumn);
   const openAgentProfile = useWorkspaceStore((s) => s.openAgentProfile);
+  const { t } = useI18n();
 
-  const task = tasks.find((t) => t.id === taskId);
+  const task = tasks.find((item) => item.id === taskId);
   const [editingTask, setEditingTask] = useState(false);
   const [editTitle, setEditTitle] = useState("");
   const [editDesc, setEditDesc] = useState("");
@@ -377,6 +411,12 @@ function TaskDetailColumn({ taskId }: { taskId: string }) {
   }, [task?.id, task?.title, task?.description]);
 
   if (!task) return null;
+
+  const taskChannel = channels.find((c) => c.id === task.channelId) ?? null;
+  const channelAgents =
+    taskChannel?.kind === "dm" && taskChannel.dmAgentId
+      ? agents.filter((a) => a.id === taskChannel.dmAgentId)
+      : agents.filter((a) => Boolean(taskChannel?.memberIds.includes(a.id)));
 
   const taskStreams = allLiveStreams.filter((st) => st.taskId === task.id);
   const statuses: TaskStatus[] = ["backlog", "todo", "in_progress", "done", "closed"];
@@ -394,15 +434,15 @@ function TaskDetailColumn({ taskId }: { taskId: string }) {
         </PanelHeaderContent>
         <PanelActions>
           <PanelAction
-            aria-label="编辑任务"
-            title="编辑任务标题与描述"
+            aria-label={t("编辑任务", "Edit task")}
+            title={t("编辑任务标题与描述", "Edit task title and description")}
             onClick={() => setEditingTask((v) => !v)}
           >
             <Pencil className="size-4" />
           </PanelAction>
           <PanelAction
-            aria-label="删除任务"
-            title="删除任务"
+            aria-label={t("删除任务", "Delete task")}
+            title={t("删除任务", "Delete task")}
             onClick={() => {
               void window.raftLocal.deleteTask(task.id).then(() => {
                 setRightColumn({ kind: "channel_tasks" });
@@ -412,15 +452,15 @@ function TaskDetailColumn({ taskId }: { taskId: string }) {
             <Trash2 className="size-4" />
           </PanelAction>
           <PanelAction
-            aria-label="返回任务列表"
-            title="返回任务列表"
+            aria-label={t("返回任务列表", "Back to tasks")}
+            title={t("返回任务列表", "Back to tasks")}
             onClick={() => setRightColumn({ kind: "channel_tasks" })}
           >
             <ListTodo className="size-4" />
           </PanelAction>
           <PanelAction
-            aria-label="关闭"
-            title="关闭"
+            aria-label={t("关闭", "Close")}
+            title={t("关闭", "Close")}
             onClick={() => setRightColumn(null)}
           >
             <X className="size-4" />
@@ -446,7 +486,7 @@ function TaskDetailColumn({ taskId }: { taskId: string }) {
 
         <div className="flex flex-wrap items-center gap-1.5">
           <TextMono size="meta" variant="note">
-            指派给：
+            {t("指派给：", "Assignee:")}
           </TextMono>
           <Badge
             variant={task.assigneeId === null ? "accent" : "default"}
@@ -456,7 +496,7 @@ function TaskDetailColumn({ taskId }: { taskId: string }) {
               void window.raftLocal.updateTask({ taskId: task.id, assigneeId: null });
             }}
           >
-            Unassigned
+            {t("未指派", "Unassigned")}
           </Badge>
           <Badge
             variant={task.assigneeId === "me" ? "you" : "default"}
@@ -466,9 +506,9 @@ function TaskDetailColumn({ taskId }: { taskId: string }) {
               void window.raftLocal.updateTask({ taskId: task.id, assigneeId: "me" });
             }}
           >
-            You
+            {t("你", "You")}
           </Badge>
-          {agents.map((ag) => (
+          {channelAgents.map((ag) => (
             <Badge
               key={ag.id}
               variant={task.assigneeId === ag.id ? "information" : "default"}
@@ -486,13 +526,13 @@ function TaskDetailColumn({ taskId }: { taskId: string }) {
         {editingTask ? (
           <div className="space-y-2 pt-1">
             <Input
-              placeholder="任务标题"
+              placeholder={t("任务标题", "Task title")}
               value={editTitle}
               onChange={(e) => setEditTitle(e.target.value)}
             />
             <Textarea
               rows={3}
-              placeholder="详细描述（支持 Markdown）"
+              placeholder={t("详细描述（支持 Markdown）", "Description (Markdown supported)")}
               value={editDesc}
               onChange={(e) => setEditDesc(e.target.value)}
             />
@@ -511,14 +551,14 @@ function TaskDetailColumn({ taskId }: { taskId: string }) {
                     .then(() => setEditingTask(false));
                 }}
               >
-                保存任务
+                {t("保存任务", "Save task")}
               </Button>
               <Button
                 size="xs"
                 variant="outline"
                 onClick={() => setEditingTask(false)}
               >
-                取消
+                {t("取消", "Cancel")}
               </Button>
             </div>
           </div>
@@ -549,8 +589,11 @@ function TaskDetailColumn({ taskId }: { taskId: string }) {
 
       <PanelFooter>
         <ChatComposer
-          placeholder={`在任务 ${task.ref} 中讨论（自动唤醒指派的 Agent）…`}
-          agents={agents}
+          placeholder={t(
+            `在任务 ${task.ref} 中讨论（自动唤醒指派的频道内 Agent）…`,
+            `Discuss task ${task.ref} (wakes the assigned channel Agent)…`,
+          )}
+          agents={channelAgents}
           onOpenAgent={(id) => void openAgentProfile(id)}
           onSend={async (bodyMd, _asTask, attachments) => {
             await window.raftLocal.sendMessage({
@@ -568,10 +611,12 @@ function TaskDetailColumn({ taskId }: { taskId: string }) {
 
 function ArtifactColumn({ artifactId }: { artifactId: string }) {
   const detail = useWorkspaceStore((s) => s.artifactDetails[artifactId] ?? null);
+  const channels = useWorkspaceStore((s) => s.channels);
   const agents = useWorkspaceStore((s) => s.agents);
   const setRightColumn = useWorkspaceStore((s) => s.setRightColumn);
   const openArtifact = useWorkspaceStore((s) => s.openArtifact);
   const { resolvedMode } = useTheme();
+  const { t } = useI18n();
 
   const [selectedVer, setSelectedVer] = useState<number | null>(null);
   const [viewMode, setViewMode] = useState<"preview" | "source" | "edit">("preview");
@@ -599,7 +644,7 @@ function ArtifactColumn({ artifactId }: { artifactId: string }) {
       <Panel className="flex h-full flex-col border-l border-line-seam">
         <PanelHeader>
           <PanelHeaderContent>
-            <PanelTitle>Loading Artifact…</PanelTitle>
+            <PanelTitle>{t("正在加载产物…", "Loading artifact…")}</PanelTitle>
           </PanelHeaderContent>
         </PanelHeader>
       </Panel>
@@ -610,10 +655,15 @@ function ArtifactColumn({ artifactId }: { artifactId: string }) {
     detail.versions.find((v) => v.version === (selectedVer ?? detail.currentVersion)) ??
     detail.versions[detail.versions.length - 1];
 
-  const authorAgent =
+  const artifactChannel = channels.find((c) => c.id === detail.channelId) ?? null;
+  const rawAuthorAgent =
     detail.createdBy === "me"
       ? null
       : agents.find((a) => a.id === detail.createdBy || a.handle === detail.createdBy);
+  const authorAgent =
+    rawAuthorAgent && artifactChannel?.memberIds.includes(rawAuthorAgent.id)
+      ? rawAuthorAgent
+      : null;
 
   const submitComment = async () => {
     const body = commentText.trim();
@@ -645,8 +695,8 @@ function ArtifactColumn({ artifactId }: { artifactId: string }) {
         </PanelHeaderContent>
         <PanelActions>
           <PanelAction
-            aria-label="在线编辑新版本"
-            title="在线编辑并保存新版本"
+            aria-label={t("在线编辑新版本", "Edit new revision")}
+            title={t("在线编辑并保存新版本", "Edit inline and save new revision")}
             onClick={() => {
               if (viewMode === "edit") {
                 setViewMode("preview");
@@ -661,8 +711,16 @@ function ArtifactColumn({ artifactId }: { artifactId: string }) {
             <Pencil className="size-4" />
           </PanelAction>
           <PanelAction
-            aria-label={viewMode === "preview" ? "查看源码" : "查看预览"}
-            title={viewMode === "preview" ? "查看源码" : "查看预览"}
+            aria-label={
+              viewMode === "preview"
+                ? t("查看源码", "View source")
+                : t("查看预览", "View preview")
+            }
+            title={
+              viewMode === "preview"
+                ? t("查看源码", "View source")
+                : t("查看预览", "View preview")
+            }
             onClick={() =>
               setViewMode((m) => (m === "preview" ? "source" : "preview"))
             }
@@ -674,8 +732,8 @@ function ArtifactColumn({ artifactId }: { artifactId: string }) {
             )}
           </PanelAction>
           <PanelAction
-            aria-label="删除产物"
-            title="删除该产物"
+            aria-label={t("删除产物", "Delete artifact")}
+            title={t("删除该产物", "Delete this artifact")}
             onClick={() => {
               void window.raftLocal.deleteArtifact(detail.id).then(() => {
                 setRightColumn(null);
@@ -685,8 +743,8 @@ function ArtifactColumn({ artifactId }: { artifactId: string }) {
             <Trash2 className="size-4" />
           </PanelAction>
           <PanelAction
-            aria-label="关闭产物"
-            title="关闭"
+            aria-label={t("关闭产物", "Close artifact")}
+            title={t("关闭", "Close")}
             onClick={() => setRightColumn(null)}
           >
             <X className="size-4" />
@@ -697,7 +755,7 @@ function ArtifactColumn({ artifactId }: { artifactId: string }) {
       {detail.versions.length > 1 ? (
         <div className="flex flex-wrap items-center gap-1 border-b border-line-seam px-3 py-1.5">
           <TextMono size="meta" variant="note">
-            版本：
+            {t("版本：", "Versions:")}
           </TextMono>
           {detail.versions.map((v) => (
             <Button
@@ -716,7 +774,7 @@ function ArtifactColumn({ artifactId }: { artifactId: string }) {
         {viewMode === "edit" ? (
           <PanelScrollViewport className="h-full" contentClassName="space-y-3 p-4">
             <Input
-              placeholder="产物标题"
+              placeholder={t("产物标题", "Artifact title")}
               value={draftTitle}
               onChange={(e) => setDraftTitle(e.target.value)}
             />
@@ -726,7 +784,7 @@ function ArtifactColumn({ artifactId }: { artifactId: string }) {
               onChange={(e) => setDraftContent(e.target.value)}
             />
             <Input
-              placeholder="版本变更备注（可选）"
+              placeholder={t("版本变更备注（可选）", "Revision note (optional)")}
               value={draftNote}
               onChange={(e) => setDraftNote(e.target.value)}
             />
@@ -751,14 +809,17 @@ function ArtifactColumn({ artifactId }: { artifactId: string }) {
                     .finally(() => setSavingRevision(false));
                 }}
               >
-                保存为 v{detail.currentVersion + 1}
+                {t(
+                  `保存为 v${String(detail.currentVersion + 1)}`,
+                  `Save as v${String(detail.currentVersion + 1)}`,
+                )}
               </Button>
               <Button
                 variant="outline"
                 size="sm"
                 onClick={() => setViewMode("preview")}
               >
-                取消
+                {t("取消", "Cancel")}
               </Button>
             </div>
           </PanelScrollViewport>
@@ -788,14 +849,17 @@ function ArtifactColumn({ artifactId }: { artifactId: string }) {
             {detail.comments.length > 0 ? (
               <div className="space-y-2 border-t border-line-seam pt-3">
                 <TextMono size="meta" variant="note">
-                  迭代反馈 ({detail.comments.length})
+                  {t(
+                    `迭代反馈 (${String(detail.comments.length)})`,
+                    `Feedback (${String(detail.comments.length)})`,
+                  )}
                 </TextMono>
                 {detail.comments.map((c) => (
                   <Card key={c.id}>
                     <CardContent className="p-2.5">
                       <div className="mb-1 flex items-center justify-between">
                         <Badge variant="default" appearance="soft">
-                          {c.authorId === "me" ? "You" : c.authorId} · v{c.version}
+                          {c.authorId === "me" ? t("你", "You") : c.authorId} · v{c.version}
                         </Badge>
                         <TextMono size="meta" variant="note">
                           {new Date(c.createdAt).toLocaleTimeString([], {
@@ -828,8 +892,11 @@ function ArtifactColumn({ artifactId }: { artifactId: string }) {
             onChange={(e) => setCommentText(e.target.value)}
             placeholder={
               authorAgent
-                ? `告诉 @${authorAgent.handle} 改哪里（发送即唤醒迭代新版本）…`
-                : "添加批注或修改记录…"
+                ? t(
+                    `告诉 @${authorAgent.handle} 改哪里（发送即唤醒迭代新版本）…`,
+                    `Tell @${authorAgent.handle} what to revise (wakes Agent to publish a new version)…`,
+                  )
+                : t("添加批注或修改记录…", "Add comment or revision note…")
             }
           />
           <Button
@@ -855,7 +922,10 @@ interface TurnSummaryEntry {
   failed: boolean;
 }
 
-function summarizeRecentTurns(steps: readonly AgentActivityStep[]): TurnSummaryEntry[] {
+function summarizeRecentTurns(
+  steps: readonly AgentActivityStep[],
+  isZh: boolean,
+): TurnSummaryEntry[] {
   const turns: TurnSummaryEntry[] = [];
   let current: {
     id: string;
@@ -871,10 +941,14 @@ function summarizeRecentTurns(steps: readonly AgentActivityStep[]): TurnSummaryE
     const uniqueTools = [...new Set(current.toolTitles)].slice(0, 3);
     const summaryText =
       toolCount > 0
-        ? `ran ${String(toolCount)} tool${toolCount > 1 ? "s" : ""} (${uniqueTools.join(", ")})`
+        ? isZh
+          ? `调用了 ${String(toolCount)} 次工具 (${uniqueTools.join(", ")})`
+          : `ran ${String(toolCount)} tool${toolCount > 1 ? "s" : ""} (${uniqueTools.join(", ")})`
         : current.endDetail && current.endDetail !== "done"
           ? current.endDetail
-          : "No tool calls";
+          : isZh
+            ? "无工具调用"
+            : "No tool calls";
     turns.push({
       id: current.id,
       startedAt: current.startedAt,
@@ -952,6 +1026,7 @@ function AgentProfileColumn({ agentId }: { agentId: string }) {
   const setEditingAgentId = useWorkspaceStore((s) => s.setEditingAgentId);
   const setDeletingAgentId = useWorkspaceStore((s) => s.setDeletingAgentId);
   const { resolvedMode } = useTheme();
+  const { isZh, t } = useI18n();
 
   const agent = agents.find((a) => a.id === agentId);
   const [tab, setTab] = useState<"profile" | "activity" | "usage" | "workspace" | "jobs">(
@@ -978,16 +1053,19 @@ function AgentProfileColumn({ agentId }: { agentId: string }) {
   const activeStreamChannel = activeStream
     ? channels.find((c) => c.id === activeStream.channelId)
     : null;
-  const recentTurns = summarizeRecentTurns(steps);
+  const recentTurns = summarizeRecentTurns(steps, isZh);
   const agentProcs = procs.filter((p) => p.agentId === agent.id);
   const effortLabel = agent.effort
     ? agent.effort.charAt(0).toUpperCase() + agent.effort.slice(1)
-    : "Default";
+    : t("默认", "Default");
   const modelLabel =
-    agent.modelId ?? inspect?.usage.reportedModel ?? "Default (CLI)";
+    agent.modelId ?? inspect?.usage.reportedModel ?? t("默认 (CLI)", "Default (CLI)");
 
   return (
-    <ProfilePanel className="flex h-full flex-col border-l border-line-seam">
+    <ProfilePanel
+      data-testid="agent-profile-panel"
+      className="flex h-full flex-col border-l border-line-seam"
+    >
       <ProfilePanelHeader>
         <ProfilePanelHeaderContent>
           <PanelHeading>
@@ -1003,8 +1081,8 @@ function AgentProfileColumn({ agentId }: { agentId: string }) {
 
         <PanelActions>
           <PanelAction
-            aria-label="发私信"
-            title="打开 1:1 私聊"
+            aria-label={t("发私信", "Direct message")}
+            title={t("打开 1:1 私聊", "Open 1:1 direct message")}
             onClick={() => {
               void window.raftLocal.openDm(agent.id).then((dm) => {
                 void selectChannel(dm.id);
@@ -1014,23 +1092,31 @@ function AgentProfileColumn({ agentId }: { agentId: string }) {
             <MessageSquare className="size-4" />
           </PanelAction>
           <PanelAction
-            aria-label="停止 Agent"
-            title="停止当前回合"
+            aria-label={t("停止 Agent", "Stop Agent")}
+            title={t("停止当前回合", "Stop current turn")}
             disabled={agent.status !== "working"}
             onClick={() => void window.raftLocal.stopAgent(agent.id)}
           >
             <Square className="size-4" />
           </PanelAction>
           <PanelAction
-            aria-label="重置会话"
-            title="重置原生会话上下文"
+            aria-label={t("重置会话", "Reset session")}
+            title={t("重置原生会话上下文", "Reset native session context")}
             onClick={() => void window.raftLocal.resetAgentSession(agent.id)}
           >
             <RotateCcw className="size-4" />
           </PanelAction>
           <PanelAction
-            aria-label={expanded ? "退出全宽视图" : "展开全宽视图"}
-            title={expanded ? "收起为右侧分栏" : "展开为全宽视图"}
+            aria-label={
+              expanded
+                ? t("退出全宽视图", "Collapse full width")
+                : t("展开全宽视图", "Expand full width")
+            }
+            title={
+              expanded
+                ? t("收起为右侧分栏", "Collapse to side panel")
+                : t("展开为全宽视图", "Expand to full width")
+            }
             onClick={() => setExpanded(!expanded)}
           >
             {expanded ? (
@@ -1040,8 +1126,8 @@ function AgentProfileColumn({ agentId }: { agentId: string }) {
             )}
           </PanelAction>
           <PanelAction
-            aria-label="关闭"
-            title="关闭"
+            aria-label={t("关闭", "Close")}
+            title={t("关闭", "Close")}
             onClick={() => setRightColumn(null)}
           >
             <X className="size-4" />
@@ -1060,23 +1146,24 @@ function AgentProfileColumn({ agentId }: { agentId: string }) {
           <TabsList variant="default">
             <TabsTab value="profile">
               <Bot className="size-3.5" />
-              Profile
+              {t("资料", "Profile")}
             </TabsTab>
             <TabsTab value="activity">
               <Activity className="size-3.5" />
-              Activity
+              {t("活动", "Activity")}
             </TabsTab>
             <TabsTab value="usage">
               <BarChart3 className="size-3.5" />
-              Usage
+              {t("用量", "Usage")}
             </TabsTab>
             <TabsTab value="workspace">
               <FolderOpen className="size-3.5" />
-              Workspace
+              {t("目录", "Workspace")}
             </TabsTab>
             <TabsTab value="jobs">
               <Play className="size-3.5" />
-              Jobs{agentProcs.length > 0 ? ` (${String(agentProcs.length)})` : ""}
+              {t("进程", "Jobs")}
+              {agentProcs.length > 0 ? ` (${String(agentProcs.length)})` : ""}
             </TabsTab>
           </TabsList>
         </div>
@@ -1099,8 +1186,8 @@ function AgentProfileColumn({ agentId }: { agentId: string }) {
                     <Button
                       variant="ghost"
                       size="icon-sm"
-                      title="编辑 Agent"
-                      aria-label="编辑 Agent"
+                      title={t("编辑 Agent", "Edit Agent")}
+                      aria-label={t("编辑 Agent", "Edit Agent")}
                       onClick={() => setEditingAgentId(agent.id)}
                     >
                       <Pencil className="size-3.5" />
@@ -1125,11 +1212,11 @@ function AgentProfileColumn({ agentId }: { agentId: string }) {
                     </Badge>
                     {agent.status === "working" ? (
                       <Badge variant="busy" appearance="soft">
-                        Working
+                        {t("运行中", "Working")}
                       </Badge>
                     ) : agent.status === "error" ? (
                       <Badge variant="danger" appearance="soft">
-                        Error
+                        {t("出错", "Error")}
                       </Badge>
                     ) : null}
                   </div>
@@ -1154,7 +1241,7 @@ function AgentProfileColumn({ agentId }: { agentId: string }) {
                     onClick={() => setTab("activity")}
                   >
                     <TextMono size="meta" variant="note">
-                      Recent activity
+                      {t("最近活动", "Recent activity")}
                     </TextMono>
                     <ChevronRight className="size-3.5" />
                   </button>
@@ -1163,7 +1250,7 @@ function AgentProfileColumn({ agentId }: { agentId: string }) {
                     <div className="space-y-1 rounded-md border border-line-seam bg-fill-subtle p-2.5">
                       <div className="flex items-center gap-2">
                         <Badge variant="busy" appearance="soft">
-                          {activeStream.activeToolTitle || "Thinking…"}
+                          {activeStream.activeToolTitle || t("思考中…", "Thinking…")}
                         </Badge>
                         {activeStreamChannel ? (
                           <TextMono size="meta" variant="note">
@@ -1181,27 +1268,30 @@ function AgentProfileColumn({ agentId }: { agentId: string }) {
 
                   {recentTurns.length === 0 && !activeStream ? (
                     <TextSans size="small" variant="note">
-                      还没有运行记录，在频道或私聊中 @{agent.handle} 即可开始工作。
+                      {t(
+                        `还没有运行记录，在已加入的频道或私聊中 @${agent.handle} 即可开始工作。`,
+                        `No recent turns yet. Mention @${agent.handle} in an invited channel or DM to start.`,
+                      )}
                     </TextSans>
                   ) : (
                     <div className="space-y-2">
-                      {recentTurns.map((t) => (
+                      {recentTurns.map((turn) => (
                         <div
-                          key={t.id}
+                          key={turn.id}
                           className="flex flex-wrap items-baseline gap-2 text-sm"
                         >
                           <TextMono size="meta" variant="note" className="shrink-0">
-                            {new Date(t.startedAt).toLocaleTimeString([], {
+                            {new Date(turn.startedAt).toLocaleTimeString([], {
                               hour: "2-digit",
                               minute: "2-digit",
                             })}
                           </TextMono>
                           <TextSans size="small" variant="note" className="min-w-0 flex-1">
-                            {t.summaryText}
+                            {turn.summaryText}
                           </TextSans>
-                          {t.failed ? (
+                          {turn.failed ? (
                             <Badge variant="warning" appearance="soft">
-                              Ended with an error
+                              {t("运行异常结束", "Ended with an error")}
                             </Badge>
                           ) : null}
                         </div>
@@ -1214,67 +1304,76 @@ function AgentProfileColumn({ agentId }: { agentId: string }) {
               <ProfilePanelSection className="space-y-1.5 border-t border-line-seam pt-4">
                 <div className="flex items-center gap-1">
                   <TextMono size="meta" variant="note">
-                    Description
+                    {t("职责说明", "Description")}
                   </TextMono>
                   <Button
                     variant="ghost"
                     size="icon-sm"
-                    title="编辑描述"
-                    aria-label="编辑描述"
+                    title={t("编辑描述", "Edit description")}
+                    aria-label={t("编辑描述", "Edit description")}
                     onClick={() => setEditingAgentId(agent.id)}
                   >
                     <Pencil className="size-3" />
                   </Button>
                 </div>
                 <TextSans size="small" variant={agent.description ? "default" : "note"}>
-                  {agent.description || "No description"}
+                  {agent.description || t("暂无描述", "No description")}
                 </TextSans>
               </ProfilePanelSection>
 
               <ProfilePanelSection className="space-y-2 border-t border-line-seam pt-4">
                 <TextMono size="meta" variant="note">
-                  Info
+                  {t("基本信息", "Info")}
                 </TextMono>
                 <DescriptionList>
                   <DescriptionItem>
-                    <DescriptionTerm>Role</DescriptionTerm>
-                    <DescriptionDetails>Member</DescriptionDetails>
+                    <DescriptionTerm>{t("身份", "Role")}</DescriptionTerm>
+                    <DescriptionDetails>{t("工作区成员", "Member")}</DescriptionDetails>
                   </DescriptionItem>
                   <DescriptionItem>
-                    <DescriptionTerm>Computer</DescriptionTerm>
+                    <DescriptionTerm>{t("本机", "Computer")}</DescriptionTerm>
                     <DescriptionDetails>{computerName}</DescriptionDetails>
                   </DescriptionItem>
                   <DescriptionItem>
-                    <DescriptionTerm>Computer status</DescriptionTerm>
+                    <DescriptionTerm>{t("本机状态", "Computer status")}</DescriptionTerm>
                     <DescriptionDetails className="flex items-center gap-1.5">
                       <Status
                         presence={runtime?.available ? "online" : "offline"}
                         size="xs"
                       />
-                      <span>{runtime?.available ? "Online" : "Offline"}</span>
+                      <span>
+                        {runtime?.available
+                          ? t("在线", "Online")
+                          : t("离线", "Offline")}
+                      </span>
                     </DescriptionDetails>
                   </DescriptionItem>
                   <DescriptionItem>
-                    <DescriptionTerm>Runtime version</DescriptionTerm>
+                    <DescriptionTerm>{t("运行时版本", "Runtime version")}</DescriptionTerm>
                     <DescriptionDetails>
-                      <TextMono size="meta">{runtime?.detail ?? "Unknown"}</TextMono>
+                      <TextMono size="meta">
+                        {runtime?.detail ?? t("未知", "Unknown")}
+                      </TextMono>
                     </DescriptionDetails>
                   </DescriptionItem>
                   <DescriptionItem>
-                    <DescriptionTerm>Created</DescriptionTerm>
+                    <DescriptionTerm>{t("创建时间", "Created")}</DescriptionTerm>
                     <DescriptionDetails>
-                      {new Date(agent.createdAt).toLocaleDateString("en-US", {
-                        month: "short",
-                        day: "numeric",
-                        year: "numeric",
-                      })}
+                      {new Date(agent.createdAt).toLocaleDateString(
+                        isZh ? "zh-CN" : "en-US",
+                        {
+                          month: "short",
+                          day: "numeric",
+                          year: "numeric",
+                        },
+                      )}
                     </DescriptionDetails>
                   </DescriptionItem>
                   <DescriptionItem>
-                    <DescriptionTerm>Creator</DescriptionTerm>
+                    <DescriptionTerm>{t("创建者", "Creator")}</DescriptionTerm>
                     <DescriptionDetails className="flex items-center gap-1.5">
                       <ActorAvatar actorId="me" agents={agents} size="2xs" />
-                      <span>You</span>
+                      <span>{t("你", "You")}</span>
                       <TextMono size="meta" variant="note">
                         @me
                       </TextMono>
@@ -1286,13 +1385,13 @@ function AgentProfileColumn({ agentId }: { agentId: string }) {
               <ProfilePanelSection className="space-y-2 border-t border-line-seam pt-4">
                 <div className="flex items-center gap-1">
                   <TextMono size="meta" variant="note">
-                    Runtime config
+                    {t("运行时配置", "Runtime config")}
                   </TextMono>
                   <Button
                     variant="ghost"
                     size="icon-sm"
-                    title="编辑运行时与模型配置"
-                    aria-label="编辑运行时与模型配置"
+                    title={t("编辑运行时与模型配置", "Edit runtime and model config")}
+                    aria-label={t("编辑运行时与模型配置", "Edit runtime and model config")}
                     onClick={() => setEditingAgentId(agent.id)}
                   >
                     <Pencil className="size-3" />
@@ -1300,7 +1399,7 @@ function AgentProfileColumn({ agentId }: { agentId: string }) {
                 </div>
                 <DescriptionList>
                   <DescriptionItem>
-                    <DescriptionTerm>Runtime</DescriptionTerm>
+                    <DescriptionTerm>{t("运行时", "Runtime")}</DescriptionTerm>
                     <DescriptionDetails>
                       <Badge variant="information" appearance="soft">
                         {runtimeIcon ? (
@@ -1320,21 +1419,21 @@ function AgentProfileColumn({ agentId }: { agentId: string }) {
                     </DescriptionDetails>
                   </DescriptionItem>
                   <DescriptionItem>
-                    <DescriptionTerm>Model</DescriptionTerm>
+                    <DescriptionTerm>{t("模型", "Model")}</DescriptionTerm>
                     <DescriptionDetails className="flex items-center gap-1.5">
                       <Sparkles className="size-3.5 shrink-0" />
                       <span>{modelLabel}</span>
                     </DescriptionDetails>
                   </DescriptionItem>
                   <DescriptionItem>
-                    <DescriptionTerm>Reasoning</DescriptionTerm>
+                    <DescriptionTerm>{t("思考强度", "Reasoning")}</DescriptionTerm>
                     <DescriptionDetails>
                       {effortLabel}
                       {agent.serviceTier ? ` · ${agent.serviceTier}` : ""}
                     </DescriptionDetails>
                   </DescriptionItem>
                   <DescriptionItem>
-                    <DescriptionTerm>Workspace</DescriptionTerm>
+                    <DescriptionTerm>{t("工作目录", "Workspace")}</DescriptionTerm>
                     <DescriptionDetails className="flex items-center gap-1.5">
                       <TextMono size="meta" className="break-all">
                         {agent.cwd}
@@ -1342,7 +1441,7 @@ function AgentProfileColumn({ agentId }: { agentId: string }) {
                       <Button
                         variant="ghost"
                         size="icon-sm"
-                        title="在访达中打开工作目录"
+                        title={t("在访达中打开工作目录", "Open workspace in Finder")}
                         onClick={() =>
                           void window.raftLocal.openPathInFinder(agent.cwd)
                         }
@@ -1360,7 +1459,7 @@ function AgentProfileColumn({ agentId }: { agentId: string }) {
                     onClick={() => setEditingAgentId(agent.id)}
                   >
                     <Pencil className="mr-1 size-3.5" />
-                    编辑配置
+                    {t("编辑配置", "Edit config")}
                   </Button>
                   <Button
                     variant="danger-outline"
@@ -1368,7 +1467,7 @@ function AgentProfileColumn({ agentId }: { agentId: string }) {
                     onClick={() => setDeletingAgentId(agent.id)}
                   >
                     <Trash2 className="mr-1 size-3.5" />
-                    删除 Agent
+                    {t("删除 Agent", "Delete Agent")}
                   </Button>
                 </div>
               </ProfilePanelSection>
@@ -1381,7 +1480,12 @@ function AgentProfileColumn({ agentId }: { agentId: string }) {
             {steps.length === 0 ? (
               <EmptyState className="py-10">
                 <EmptyStateContent>
-                  <EmptyStateTitle>暂无运行步骤，@提及该 Agent 后实时显示工具调用</EmptyStateTitle>
+                  <EmptyStateTitle>
+                    {t(
+                      "暂无运行步骤，@提及该 Agent 后实时显示工具调用",
+                      "No steps recorded yet. Tool calls stream here live when this Agent runs",
+                    )}
+                  </EmptyStateTitle>
                 </EmptyStateContent>
               </EmptyState>
             ) : (
@@ -1427,10 +1531,15 @@ function AgentProfileColumn({ agentId }: { agentId: string }) {
           <PanelScrollViewport className="h-full" contentClassName="space-y-3 p-4">
             <Card>
               <CardContent className="space-y-3 p-4">
-                <TextHeading level={4}>累计 Token 统计（本地 OAR 会话流）</TextHeading>
+                <TextHeading level={4}>
+                  {t(
+                    "累计 Token 统计（本地 OAR 会话流）",
+                    "Cumulative Token Usage (Local OAR Stream)",
+                  )}
+                </TextHeading>
                 <DescriptionList>
                   <DescriptionItem>
-                    <DescriptionTerm>Input tokens</DescriptionTerm>
+                    <DescriptionTerm>{t("输入 Token", "Input tokens")}</DescriptionTerm>
                     <DescriptionDetails>
                       <TextMono size="code">
                         {(inspect?.usage.inputTokens ?? 0).toLocaleString()}
@@ -1438,7 +1547,7 @@ function AgentProfileColumn({ agentId }: { agentId: string }) {
                     </DescriptionDetails>
                   </DescriptionItem>
                   <DescriptionItem>
-                    <DescriptionTerm>Output tokens</DescriptionTerm>
+                    <DescriptionTerm>{t("输出 Token", "Output tokens")}</DescriptionTerm>
                     <DescriptionDetails>
                       <TextMono size="code">
                         {(inspect?.usage.outputTokens ?? 0).toLocaleString()}
@@ -1446,7 +1555,7 @@ function AgentProfileColumn({ agentId }: { agentId: string }) {
                     </DescriptionDetails>
                   </DescriptionItem>
                   <DescriptionItem>
-                    <DescriptionTerm>Reasoning tokens</DescriptionTerm>
+                    <DescriptionTerm>{t("思考 Token", "Reasoning tokens")}</DescriptionTerm>
                     <DescriptionDetails>
                       <TextMono size="code">
                         {(inspect?.usage.reasoningTokens ?? 0).toLocaleString()}
@@ -1454,7 +1563,7 @@ function AgentProfileColumn({ agentId }: { agentId: string }) {
                     </DescriptionDetails>
                   </DescriptionItem>
                   <DescriptionItem>
-                    <DescriptionTerm>Cache read</DescriptionTerm>
+                    <DescriptionTerm>{t("缓存命中", "Cache read")}</DescriptionTerm>
                     <DescriptionDetails>
                       <TextMono size="code">
                         {(inspect?.usage.cacheReadTokens ?? 0).toLocaleString()}
@@ -1462,7 +1571,7 @@ function AgentProfileColumn({ agentId }: { agentId: string }) {
                     </DescriptionDetails>
                   </DescriptionItem>
                   <DescriptionItem>
-                    <DescriptionTerm>Cache write</DescriptionTerm>
+                    <DescriptionTerm>{t("缓存写入", "Cache write")}</DescriptionTerm>
                     <DescriptionDetails>
                       <TextMono size="code">
                         {(inspect?.usage.cacheWriteTokens ?? 0).toLocaleString()}
@@ -1470,7 +1579,7 @@ function AgentProfileColumn({ agentId }: { agentId: string }) {
                     </DescriptionDetails>
                   </DescriptionItem>
                   <DescriptionItem>
-                    <DescriptionTerm>Active model</DescriptionTerm>
+                    <DescriptionTerm>{t("当前模型", "Active model")}</DescriptionTerm>
                     <DescriptionDetails>
                       <TextMono size="meta">{modelLabel}</TextMono>
                     </DescriptionDetails>
@@ -1486,7 +1595,7 @@ function AgentProfileColumn({ agentId }: { agentId: string }) {
             <div className="flex items-center justify-between gap-2 rounded-lg border border-line-seam bg-fill-subtle p-3">
               <div className="min-w-0">
                 <TextMono size="meta" variant="note">
-                  工作目录 (cwd)
+                  {t("工作目录 (cwd)", "Working directory (cwd)")}
                 </TextMono>
                 <TextMono size="code" className="truncate">
                   {agent.cwd}
@@ -1498,7 +1607,7 @@ function AgentProfileColumn({ agentId }: { agentId: string }) {
                 onClick={() => void window.raftLocal.openPathInFinder(agent.cwd)}
               >
                 <ExternalLink className="mr-1 size-3.5" />
-                在访达打开
+                {t("在访达打开", "Open in Finder")}
               </Button>
             </div>
 
@@ -1508,7 +1617,9 @@ function AgentProfileColumn({ agentId }: { agentId: string }) {
                   <EmptyStateIcon>
                     <FolderOpen className="size-5" />
                   </EmptyStateIcon>
-                  <EmptyStateTitle>该工作目录当前为空</EmptyStateTitle>
+                  <EmptyStateTitle>
+                    {t("该工作目录当前为空", "This workspace folder is empty")}
+                  </EmptyStateTitle>
                 </EmptyStateContent>
               </EmptyState>
             ) : (
@@ -1547,7 +1658,12 @@ function AgentProfileColumn({ agentId }: { agentId: string }) {
                   <EmptyStateIcon>
                     <Play className="size-5" />
                   </EmptyStateIcon>
-                  <EmptyStateTitle>暂无后台常驻任务（lraft proc）</EmptyStateTitle>
+                  <EmptyStateTitle>
+                    {t(
+                      "暂无后台常驻任务（lraft proc）",
+                      "No background jobs running (lraft proc)",
+                    )}
+                  </EmptyStateTitle>
                 </EmptyStateContent>
               </EmptyState>
             ) : (
@@ -1569,7 +1685,7 @@ function AgentProfileColumn({ agentId }: { agentId: string }) {
                             variant="outline"
                             onClick={() => void window.raftLocal.stopProc(proc.id)}
                           >
-                            Stop
+                            {t("停止", "Stop")}
                           </Button>
                         ) : null}
                       </div>
@@ -1602,10 +1718,19 @@ function ChannelDetailsColumn() {
   const setEditingAgentId = useWorkspaceStore((s) => s.setEditingAgentId);
   const setEditingChannelId = useWorkspaceStore((s) => s.setEditingChannelId);
   const setDeletingChannelId = useWorkspaceStore((s) => s.setDeletingChannelId);
+  const { t } = useI18n();
 
   const channel = channels.find((c) => c.id === activeChannelId);
   if (!channel) return null;
   const isGeneral = channel.id === "ch_general" || channel.slug === "general";
+
+  const channelDescription =
+    channel.description === DEFAULT_GENERAL_ZH_DESC
+      ? t(
+          DEFAULT_GENERAL_ZH_DESC,
+          "Default shared channel for you and your local Agent team",
+        )
+      : channel.description || t("公共本地频道", "Shared local channel");
 
   const toggleMember = (agentId: string, checked: boolean) => {
     const currentAgents = channel.memberIds.filter((id) => id !== "me");
@@ -1620,13 +1745,15 @@ function ChannelDetailsColumn() {
       <PanelHeader>
         <PanelHeaderContent>
           <PanelHeading>
-            <PanelTitle>Details · #{channel.slug}</PanelTitle>
+            <PanelTitle>
+              {t("频道详情", "Details")} · #{channel.slug}
+            </PanelTitle>
           </PanelHeading>
         </PanelHeaderContent>
         <PanelActions>
           <PanelAction
-            aria-label="关闭"
-            title="关闭"
+            aria-label={t("关闭", "Close")}
+            title={t("关闭", "Close")}
             onClick={() => setRightColumn(null)}
           >
             <X className="size-4" />
@@ -1639,7 +1766,7 @@ function ChannelDetailsColumn() {
           <div className="space-y-2">
             <TextHeading level={4}>#{channel.slug}</TextHeading>
             <TextSans size="small" variant="note">
-              {channel.description || "公共本地频道"}
+              {channelDescription}
             </TextSans>
             <div className="flex flex-wrap gap-2 pt-1">
               <Button
@@ -1648,7 +1775,7 @@ function ChannelDetailsColumn() {
                 onClick={() => setEditingChannelId(channel.id)}
               >
                 <Pencil className="mr-1 size-3.5" />
-                编辑频道
+                {t("编辑频道", "Edit channel")}
               </Button>
               {!isGeneral ? (
                 <Button
@@ -1657,7 +1784,7 @@ function ChannelDetailsColumn() {
                   onClick={() => setDeletingChannelId(channel.id)}
                 >
                   <Trash2 className="mr-1 size-3.5" />
-                  删除频道
+                  {t("删除频道", "Delete channel")}
                 </Button>
               ) : null}
             </div>
@@ -1666,20 +1793,20 @@ function ChannelDetailsColumn() {
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <TextMono size="meta" variant="note">
-                频道内的 Agent 成员
+                {t("频道内的 Agent 成员", "Channel Agent members")}
               </TextMono>
               <Button
                 size="xs"
                 variant="ghost"
                 onClick={() => setCreateAgentOpen(true)}
               >
-                + 新建 Agent
+                {t("+ 新建 Agent", "+ New Agent")}
               </Button>
             </div>
 
             {agents.length === 0 ? (
               <TextSans size="small" variant="note">
-                还没有创建本地 Agent
+                {t("还没有创建本地 Agent", "No local Agents created yet")}
               </TextSans>
             ) : (
               agents.map((ag) => {
@@ -1707,8 +1834,8 @@ function ChannelDetailsColumn() {
                     <Button
                       variant="ghost"
                       size="icon-sm"
-                      title={`编辑 @${ag.handle}`}
-                      aria-label={`编辑 @${ag.handle}`}
+                      title={t(`编辑 @${ag.handle}`, `Edit @${ag.handle}`)}
+                      aria-label={t(`编辑 @${ag.handle}`, `Edit @${ag.handle}`)}
                       onClick={() => setEditingAgentId(ag.id)}
                     >
                       <Pencil className="size-3.5" />

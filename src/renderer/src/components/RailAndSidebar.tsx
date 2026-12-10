@@ -52,6 +52,7 @@ import {
   WebTopBarStart,
 } from "@botiverse/raft-ui/wip";
 import { ActorAvatar } from "./ActorAvatar";
+import { useI18n } from "../i18n";
 import { useWorkspaceStore, type RailDestination } from "../store/workspace";
 
 const TOP_BAR_STYLE = {
@@ -63,6 +64,7 @@ export function WorkspaceTopBar() {
   const setDestination = useWorkspaceStore((s) => s.setDestination);
   const setSearchOpen = useWorkspaceStore((s) => s.setSearchOpen);
   const setCreateAgentOpen = useWorkspaceStore((s) => s.setCreateAgentOpen);
+  const { t } = useI18n();
 
   const workingCount = agents.filter((a) => a.status === "working").length;
 
@@ -72,7 +74,7 @@ export function WorkspaceTopBar() {
         <WorkspaceButton
           className="app-no-drag"
           onClick={() => setDestination("chat")}
-          title="RaftLocal 本地工作区"
+          title={t("RaftLocal 本地工作区", "RaftLocal Workspace")}
         >
           <Avatar type="server" size="2xs">
             <AvatarFallback>RL</AvatarFallback>
@@ -84,7 +86,9 @@ export function WorkspaceTopBar() {
       <WebTopBarCenter className="app-no-drag">
         <SearchTrigger onClick={() => setSearchOpen(true)}>
           <Search className="size-4" />
-          <SearchTriggerLabel>Search RaftLocal</SearchTriggerLabel>
+          <SearchTriggerLabel>
+            {t("搜索本地消息", "Search RaftLocal")}
+          </SearchTriggerLabel>
           <SearchTriggerShortcut>⌘K</SearchTriggerShortcut>
         </SearchTrigger>
       </WebTopBarCenter>
@@ -98,7 +102,7 @@ export function WorkspaceTopBar() {
             onClick={() => setDestination("agents")}
           >
             <Status presence="busy" size="xs" className="mr-1" />
-            {workingCount} working
+            {t(`${String(workingCount)} 运行中`, `${String(workingCount)} working`)}
           </Badge>
         ) : null}
         <Button
@@ -120,6 +124,7 @@ export function WorkspaceRail() {
   const setDestination = useWorkspaceStore((s) => s.setDestination);
   const channels = useWorkspaceStore((s) => s.channels);
   const agents = useWorkspaceStore((s) => s.agents);
+  const { t } = useI18n();
 
   const hasUnreadChat = channels.some((c) => c.unreadCount > 0);
   const hasMentions = channels.some((c) => c.mentionCount > 0);
@@ -133,33 +138,35 @@ export function WorkspaceRail() {
   }> = [
     {
       id: "chat",
-      label: "Chat",
+      label: t("对话", "Chat"),
       renderIcon: () => <MessageIcon width={18} height={18} />,
       attention: hasUnreadChat,
     },
     {
       id: "activity",
-      label: "Activity",
+      label: t("动态", "Activity"),
       renderIcon: () => <Activity className="size-[18px]" />,
       attention: hasMentions,
     },
     {
       id: "tasks",
-      label: "Tasks",
+      label: t("任务", "Tasks"),
       renderIcon: () => <ListTodo className="size-[18px]" />,
     },
     {
       id: "artifacts",
-      label: "Artifacts",
+      label: t("产物", "Artifacts"),
       renderIcon: () => <ArtifactIcon width={18} height={18} />,
     },
     {
       id: "agents",
-      label: "Agents",
+      label: t("智能体", "Agents"),
       renderIcon: () => <Bot className="size-[18px]" />,
       attention: hasWorkingAgent,
     },
   ];
+
+  const settingsLabel = t("设置", "Settings");
 
   return (
     <AppRailRoot className="h-full">
@@ -176,7 +183,9 @@ export function WorkspaceRail() {
               <AppRailItemIcon>
                 {item.renderIcon()}
                 {!selected && item.attention ? (
-                  <AppRailItemAttention title={`${item.label} 有新动态`} />
+                  <AppRailItemAttention
+                    title={t(`${item.label} 有新动态`, `${item.label} has updates`)}
+                  />
                 ) : null}
               </AppRailItemIcon>
               <AppRailItemLabel>{item.label}</AppRailItemLabel>
@@ -187,14 +196,15 @@ export function WorkspaceRail() {
 
       <AppRailFooter>
         <AppRailItem
+          data-testid="rail-settings"
           selected={destination === "settings"}
-          title="Settings"
+          title={settingsLabel}
           onClick={() => setDestination("settings")}
         >
           <AppRailItemIcon>
             <Settings className="size-[18px]" />
           </AppRailItemIcon>
-          <AppRailItemLabel>Settings</AppRailItemLabel>
+          <AppRailItemLabel>{settingsLabel}</AppRailItemLabel>
         </AppRailItem>
       </AppRailFooter>
     </AppRailRoot>
@@ -213,6 +223,7 @@ export function ChatSidebar() {
   const setCreateAgentOpen = useWorkspaceStore((s) => s.setCreateAgentOpen);
   const setEditingAgentId = useWorkspaceStore((s) => s.setEditingAgentId);
   const setDeletingAgentId = useWorkspaceStore((s) => s.setDeletingAgentId);
+  const { t } = useI18n();
 
   const publicChannels = channels.filter((c) => c.kind === "channel");
   const dmChannels = channels.filter(
@@ -222,13 +233,13 @@ export function ChatSidebar() {
   return (
     <SidebarRoot className="h-full">
       <SidebarHeader>
-        <SidebarHeaderTitle>Chat</SidebarHeaderTitle>
+        <SidebarHeaderTitle>{t("对话", "Chat")}</SidebarHeaderTitle>
         <div className="flex items-center gap-1">
           <Button
             variant="ghost"
             size="icon-md"
-            title="新建频道"
-            aria-label="新建频道"
+            title={t("新建频道", "New channel")}
+            aria-label={t("新建频道", "New channel")}
             onClick={() => setCreateChannelOpen(true)}
           >
             <Plus className="size-4" />
@@ -240,13 +251,13 @@ export function ChatSidebar() {
         <ScrollArea className="h-full" contentClassName="pb-4">
           <SidebarContent>
             <div className="flex items-center justify-between px-2 pt-2">
-              <SidebarGroupLabel>Channels</SidebarGroupLabel>
+              <SidebarGroupLabel>{t("频道", "Channels")}</SidebarGroupLabel>
               <Button
                 variant="ghost"
                 size="xs"
                 onClick={() => setCreateChannelOpen(true)}
               >
-                + 频道
+                {t("+ 频道", "+ Channel")}
               </Button>
             </div>
 
@@ -284,8 +295,8 @@ export function ChatSidebar() {
                     <Button
                       variant="ghost"
                       size="icon-sm"
-                      title={`编辑 #${ch.slug}`}
-                      aria-label={`编辑 #${ch.slug}`}
+                      title={t(`编辑 #${ch.slug}`, `Edit #${ch.slug}`)}
+                      aria-label={t(`编辑 #${ch.slug}`, `Edit #${ch.slug}`)}
                       onClick={() => setEditingChannelId(ch.id)}
                     >
                       <Pencil className="size-3.5" />
@@ -294,8 +305,8 @@ export function ChatSidebar() {
                       <Button
                         variant="ghost"
                         size="icon-sm"
-                        title={`删除 #${ch.slug}`}
-                        aria-label={`删除 #${ch.slug}`}
+                        title={t(`删除 #${ch.slug}`, `Delete #${ch.slug}`)}
+                        aria-label={t(`删除 #${ch.slug}`, `Delete #${ch.slug}`)}
                         onClick={() => setDeletingChannelId(ch.id)}
                       >
                         <Trash2 className="size-3.5" />
@@ -307,7 +318,7 @@ export function ChatSidebar() {
             })}
 
             <div className="mt-4 flex items-center justify-between px-2">
-              <SidebarGroupLabel>Local Agents</SidebarGroupLabel>
+              <SidebarGroupLabel>{t("本地 Agent", "Local Agents")}</SidebarGroupLabel>
               <Button
                 variant="ghost"
                 size="xs"
@@ -326,7 +337,7 @@ export function ChatSidebar() {
                   onClick={() => setCreateAgentOpen(true)}
                 >
                   <Plus className="mr-1 size-3.5" />
-                  添加第一个本地 Agent
+                  {t("添加第一个本地 Agent", "Add first local Agent")}
                 </Button>
               </div>
             ) : (
@@ -372,8 +383,8 @@ export function ChatSidebar() {
                       <Button
                         variant="ghost"
                         size="icon-sm"
-                        title={`编辑 @${agent.handle}`}
-                        aria-label={`编辑 @${agent.handle}`}
+                        title={t(`编辑 @${agent.handle}`, `Edit @${agent.handle}`)}
+                        aria-label={t(`编辑 @${agent.handle}`, `Edit @${agent.handle}`)}
                         onClick={() => setEditingAgentId(agent.id)}
                       >
                         <Pencil className="size-3.5" />
@@ -381,8 +392,8 @@ export function ChatSidebar() {
                       <Button
                         variant="ghost"
                         size="icon-sm"
-                        title={`删除 @${agent.handle}`}
-                        aria-label={`删除 @${agent.handle}`}
+                        title={t(`删除 @${agent.handle}`, `Delete @${agent.handle}`)}
+                        aria-label={t(`删除 @${agent.handle}`, `Delete @${agent.handle}`)}
                         onClick={() => setDeletingAgentId(agent.id)}
                       >
                         <Trash2 className="size-3.5" />

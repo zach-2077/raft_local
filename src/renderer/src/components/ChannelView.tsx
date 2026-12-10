@@ -30,7 +30,10 @@ import {
 import { ActorAvatar } from "./ActorAvatar";
 import { ChatComposer } from "./ChatComposer";
 import { MessageStream } from "./MessageStream";
+import { useI18n } from "../i18n";
 import { useWorkspaceStore } from "../store/workspace";
+
+const DEFAULT_GENERAL_ZH_DESC = "你与本地 Agent 团队的默认协作频道";
 
 export function ChannelView() {
   const activeChannelId = useWorkspaceStore((s) => s.activeChannelId);
@@ -55,6 +58,7 @@ export function ChannelView() {
   );
   const setCreateArtifactOpen = useWorkspaceStore((s) => s.setCreateArtifactOpen);
   const setComposerAsTask = useWorkspaceStore((s) => s.setComposerAsTask);
+  const { t } = useI18n();
 
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
 
@@ -69,6 +73,14 @@ export function ChannelView() {
           st.taskId === null,
       )
     : [];
+  const threadLiveStreams = activeChannelId
+    ? allLiveStreams.filter(
+        (st) =>
+          st.channelId === activeChannelId &&
+          st.threadRootId !== null &&
+          st.taskId === null,
+      )
+    : [];
 
   useEffect(() => {
     scrollEndRef.current?.scrollIntoView({ block: "end" });
@@ -79,7 +91,7 @@ export function ChannelView() {
       <ConversationPanelRoot className="h-full">
         <div className="flex h-full items-center justify-center">
           <Button variant="primary" onClick={() => setCreateAgentOpen(true)}>
-            创建本地 Agent 开始对话
+            {t("创建本地 Agent 开始对话", "Create a local Agent to start")}
           </Button>
         </div>
       </ConversationPanelRoot>
@@ -88,11 +100,25 @@ export function ChannelView() {
 
   const dmAgent =
     channel.kind === "dm" && channel.dmAgentId
-      ? agents.find((a) => a.id === channel.dmAgentId)
+      ? (agents.find((a) => a.id === channel.dmAgentId) ?? null)
       : null;
+
+  const channelAgents = dmAgent
+    ? [dmAgent]
+    : agents.filter((a) => channel.memberIds.includes(a.id));
+
+  const channelSubtitle = dmAgent
+    ? t(`与 @${dmAgent.handle} 的私聊`, `Direct message with @${dmAgent.handle}`)
+    : channel.description === DEFAULT_GENERAL_ZH_DESC
+      ? t(
+          DEFAULT_GENERAL_ZH_DESC,
+          "Default shared channel for you and your local Agent team",
+        )
+      : channel.description;
 
   const tasksOpen = rightColumn?.kind === "channel_tasks";
   const detailsOpen = rightColumn?.kind === "channel_details";
+  const memberAgentCount = Math.max(0, channel.memberIds.length - 1);
 
   return (
     <ConversationPanelRoot className="flex h-full flex-col">
@@ -126,17 +152,21 @@ export function ChannelView() {
                   variant="default"
                   appearance="soft"
                   className="cursor-pointer"
-                  title="点击邀请或移除此频道的本地 Agent"
+                  title={t(
+                    "点击邀请或移除此频道的本地 Agent",
+                    "Invite or remove local Agents in this channel",
+                  )}
                   onClick={() => setInviteChannelAgentsId(channel.id)}
                 >
-                  {Math.max(0, channel.memberIds.length - 1)} agents
+                  {t(
+                    `${String(memberAgentCount)} 个 Agent`,
+                    `${String(memberAgentCount)} agent${memberAgentCount === 1 ? "" : "s"}`,
+                  )}
                 </Badge>
               )}
             </PanelTitle>
           </PanelHeading>
-          {channel.description ? (
-            <PanelMeta size="sm">{channel.description}</PanelMeta>
-          ) : null}
+          {channelSubtitle ? <PanelMeta size="sm">{channelSubtitle}</PanelMeta> : null}
         </PanelHeaderContent>
 
         <PanelActions className="app-no-drag">
@@ -147,31 +177,38 @@ export function ChannelView() {
               onClick={() => setCreateAgentOpen(true)}
             >
               <Bot className="mr-1 size-3.5" />
-              添加 Agent
+              {t("添加 Agent", "Add Agent")}
             </Button>
           ) : !dmAgent ? (
             <Button
               variant="outline"
               size="xs"
-              title="邀请或移除此频道的本地 Agent"
+              title={t(
+                "邀请或移除此频道的本地 Agent",
+                "Invite or remove local Agents in this channel",
+              )}
               onClick={() => setInviteChannelAgentsId(channel.id)}
             >
               <UserPlus className="mr-1 size-3.5" />
-              邀请 Agent
+              {t("邀请 Agent", "Invite Agent")}
             </Button>
           ) : null}
 
           <PanelAction
-            aria-label="在此频道搜索"
-            title="搜索消息 (⌘K)"
+            aria-label={t("在此频道搜索", "Search in channel")}
+            title={t("搜索消息 (⌘K)", "Search messages (⌘K)")}
             onClick={() => setSearchOpen(true)}
           >
             <Search className="size-4" />
           </PanelAction>
 
           <PanelToggleAction
-            aria-label={tasksOpen ? "关闭频道任务" : "打开频道任务"}
-            title="频道任务栏"
+            aria-label={
+              tasksOpen
+                ? t("关闭频道任务", "Close channel tasks")
+                : t("打开频道任务", "Open channel tasks")
+            }
+            title={t("频道任务栏", "Channel tasks")}
             pressed={tasksOpen}
             onPressedChange={(pressed) => {
               setRightColumn(pressed ? { kind: "channel_tasks" } : null);
@@ -181,8 +218,11 @@ export function ChannelView() {
           </PanelToggleAction>
 
           <PanelAction
-            aria-label="新建产物"
-            title="在当前频道新建 Markdown/HTML 产物"
+            aria-label={t("新建产物", "New artifact")}
+            title={t(
+              "在当前频道新建 Markdown/HTML 产物",
+              "Create a Markdown or HTML artifact in this channel",
+            )}
             onClick={() => setCreateArtifactOpen(true)}
           >
             <FilePlus2 className="size-4" />
@@ -191,15 +231,19 @@ export function ChannelView() {
           {dmAgent ? (
             <>
               <PanelAction
-                aria-label="编辑 Agent 配置"
-                title={`编辑 @${dmAgent.handle} 配置`}
+                aria-label={t("编辑 Agent 配置", "Edit Agent config")}
+                title={t(`编辑 @${dmAgent.handle} 配置`, `Edit @${dmAgent.handle} config`)}
                 onClick={() => setEditingAgentId(dmAgent.id)}
               >
                 <Pencil className="size-4" />
               </PanelAction>
               <PanelToggleAction
-                aria-label="Agent 详情"
-                title="查看 Agent 资料与实时步骤"
+                data-testid="toggle-agent-profile"
+                aria-label={t("Agent 详情", "Agent profile")}
+                title={t(
+                  "查看 Agent 资料与实时步骤",
+                  "Inspect Agent profile and live steps",
+                )}
                 pressed={
                   rightColumn?.kind === "agent_profile" &&
                   rightColumn.agentId === dmAgent.id
@@ -217,8 +261,11 @@ export function ChannelView() {
             </>
           ) : (
             <PanelToggleAction
-              aria-label="频道设置与成员"
-              title="频道设置与 Agent 成员管理"
+              aria-label={t("频道设置与成员", "Channel details & members")}
+              title={t(
+                "频道设置与 Agent 成员管理",
+                "Channel settings and Agent membership",
+              )}
               pressed={detailsOpen}
               onPressedChange={(pressed) => {
                 setRightColumn(pressed ? { kind: "channel_details" } : null);
@@ -237,6 +284,7 @@ export function ChannelView() {
               messages={messages}
               agents={agents}
               liveStreams={liveStreams}
+              threadLiveStreams={threadLiveStreams}
               onOpenThread={(msgId) => {
                 void openThread(msgId);
               }}
@@ -251,13 +299,21 @@ export function ChannelView() {
               }}
               onCreateTaskFromMessage={(msg) => {
                 const firstMention = msg.mentions.find((m) => m !== "me");
+                const mentionedChannelAgent = firstMention
+                  ? channelAgents.find(
+                      (a) => a.handle.toLowerCase() === firstMention.toLowerCase(),
+                    )
+                  : null;
                 void window.raftLocal
                   .createTask({
                     channelId: channel.id,
-                    title: msg.bodyMd.split("\n")[0]?.slice(0, 100) || "跟进任务",
+                    title:
+                      msg.bodyMd.split("\n")[0]?.slice(0, 100) ||
+                      t("跟进任务", "Follow-up task"),
                     description: msg.bodyMd,
                     sourceMessageId: msg.id,
-                    assigneeId: firstMention ?? (dmAgent ? dmAgent.id : null),
+                    assigneeId:
+                      mentionedChannelAgent?.id ?? (dmAgent ? dmAgent.id : null),
                   })
                   .then((task) => {
                     void openTaskDetail(task.id);
@@ -275,10 +331,21 @@ export function ChannelView() {
           <ChatComposer
             placeholder={
               dmAgent
-                ? `发消息给 @${dmAgent.handle}（直接唤醒 ${dmAgent.runtimeId}）…`
-                : `在 #${channel.slug} 发消息，输入 @handle 唤醒对应本地 Agent…`
+                ? t(
+                    `发消息给 @${dmAgent.handle}（直接唤醒 ${dmAgent.runtimeId}）…`,
+                    `Message @${dmAgent.handle} (wakes ${dmAgent.runtimeId} directly)…`,
+                  )
+                : channelAgents.length > 0
+                  ? t(
+                      `在 #${channel.slug} 发消息，输入 @handle 唤醒频道内的 Agent…`,
+                      `Message #${channel.slug}, type @handle to wake an Agent in this channel…`,
+                    )
+                  : t(
+                      `在 #${channel.slug} 发消息（点击右上角「邀请 Agent」添加成员后可 @唤醒）…`,
+                      `Message #${channel.slug} (click "Invite Agent" above to add @mentionable Agents)…`,
+                    )
             }
-            agents={agents}
+            agents={channelAgents}
             workingAgentIds={workingIds}
             allowCreateAsTask
             asTask={composerAsTask}

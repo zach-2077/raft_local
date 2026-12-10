@@ -34,7 +34,12 @@ import {
   MessageList,
   MessageListDateDivider,
   MessageReplies,
+  MessageRepliesItem,
+  MessageRepliesItemContent,
+  MessageRepliesItemSender,
+  MessageRepliesItemTime,
   MessageRepliesSummary,
+  MessageRepliesSummaryItem,
   Spinner,
   Textarea,
   TextMono,
@@ -57,17 +62,18 @@ import {
 import type { AgentProfile, ChatMessage, LiveAgentStream } from "@shared/models";
 import { ActorAvatar } from "./ActorAvatar";
 import { MarkdownView } from "./MarkdownView";
+import { useI18n } from "../i18n";
 
 function formatTime(ts: number): string {
   return new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
-function formatDay(ts: number): string {
+function formatDay(ts: number, isZh: boolean): string {
   const d = new Date(ts);
   const today = new Date();
-  if (d.toDateString() === today.toDateString()) return "Today";
+  if (d.toDateString() === today.toDateString()) return isZh ? "今天" : "Today";
   const yesterday = new Date(Date.now() - 86_400_000);
-  if (d.toDateString() === yesterday.toDateString()) return "Yesterday";
+  if (d.toDateString() === yesterday.toDateString()) return isZh ? "昨天" : "Yesterday";
   return d.toLocaleDateString();
 }
 
@@ -81,6 +87,7 @@ export function MessageStream({
   messages,
   agents,
   liveStreams = [],
+  threadLiveStreams = [],
   showThreadButton = true,
   onOpenThread,
   onOpenAgent,
@@ -92,6 +99,7 @@ export function MessageStream({
   messages: ChatMessage[];
   agents: AgentProfile[];
   liveStreams?: LiveAgentStream[];
+  threadLiveStreams?: LiveAgentStream[];
   showThreadButton?: boolean;
   onOpenThread?: (messageId: string) => void;
   onOpenAgent?: (agentId: string) => void;
@@ -104,6 +112,7 @@ export function MessageStream({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingBody, setEditingBody] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
+  const { isZh, t } = useI18n();
 
   if (messages.length === 0 && liveStreams.length === 0) {
     return (
@@ -114,7 +123,10 @@ export function MessageStream({
               <MessageSquare className="size-6" />
             </EmptyStateIcon>
             <EmptyStateTitle>
-              还没有消息，输入 @agent 即可唤醒本地 Agent 协作（支持 ⌘V 粘贴截图）
+              {t(
+                "还没有消息，输入 @agent 唤醒频道内的本地 Agent 协作（支持 ⌘V 粘贴截图）",
+                "No messages yet. Type @agent to wake a channel Agent (supports ⌘V screenshot paste)",
+              )}
             </EmptyStateTitle>
           </EmptyStateContent>
         </EmptyState>
@@ -150,7 +162,7 @@ export function MessageStream({
   return (
     <MessageList className="py-3">
       {messages.map((msg) => {
-        const day = formatDay(msg.createdAt);
+        const day = formatDay(msg.createdAt, isZh);
         const showDayDivider = day !== lastDay;
         lastDay = day;
 
@@ -158,11 +170,16 @@ export function MessageStream({
         const agent = isMe
           ? null
           : agents.find((a) => a.id === msg.authorId || a.handle === msg.authorId);
-        const senderName = isMe ? "You" : (agent?.name ?? msg.authorId);
+        const senderName = isMe ? t("你", "You") : (agent?.name ?? msg.authorId);
         const isEditing = editingId === msg.id;
 
         const imageAttachments = (msg.attachments ?? []).filter((a) => a.isImage);
         const fileAttachments = (msg.attachments ?? []).filter((a) => !a.isImage);
+        const activeThreadStreams = showThreadButton
+          ? threadLiveStreams.filter((st) => st.threadRootId === msg.id)
+          : [];
+        const hasThreadSummary =
+          showThreadButton && (msg.replyCount > 0 || activeThreadStreams.length > 0);
 
         return (
           <div key={msg.id}>
@@ -200,7 +217,7 @@ export function MessageStream({
                     <MessageItemSenderBadges>
                       {isMe ? (
                         <Badge variant="you" appearance="soft">
-                          You
+                          {t("你", "You")}
                         </Badge>
                       ) : (
                         <>
@@ -222,7 +239,7 @@ export function MessageStream({
                     title={new Date(msg.createdAt).toLocaleString()}
                   >
                     {formatTime(msg.createdAt)}
-                    {msg.editedAt ? " (已编辑)" : ""}
+                    {msg.editedAt ? t(" (已编辑)", " (edited)") : ""}
                   </MessageItemTime>
                 </MessageItemHeader>
 
@@ -250,14 +267,14 @@ export function MessageStream({
                           disabled={!editingBody.trim() && (msg.attachments?.length ?? 0) === 0}
                           onClick={() => void commitEdit(msg.id)}
                         >
-                          保存 (⌘↵)
+                          {t("保存 (⌘↵)", "Save (⌘↵)")}
                         </Button>
                         <Button
                           size="xs"
                           variant="outline"
                           onClick={() => setEditingId(null)}
                         >
-                          取消
+                          {t("取消", "Cancel")}
                         </Button>
                       </div>
                     </div>
@@ -276,7 +293,7 @@ export function MessageStream({
                       <button
                         key={att.id}
                         type="button"
-                        title={`点击打开 ${att.fileName}`}
+                        title={t(`点击打开 ${att.fileName}`, `Open ${att.fileName}`)}
                         onClick={() => void window.raftLocal.openAttachmentPath(att.id)}
                         className="group/img relative cursor-pointer overflow-hidden rounded-lg border border-line-seam bg-fill-subtle"
                       >
@@ -319,11 +336,14 @@ export function MessageStream({
                         <MessageActionCardHeader>
                           <MessageActionCardHeaderTitle>
                             <ShieldAlert className="mr-1.5 inline size-4" />
-                            连续自动对话保护已触发
+                            {t("连续自动对话保护已触发", "Automated turn limit reached")}
                           </MessageActionCardHeaderTitle>
                           <MessageActionCardHeaderDescription>
                             {helperText(
-                              `暂停唤醒：${msg.actionCard.pausedMentions.map((h) => `@${h}`).join(" ")}`,
+                              t(
+                                `暂停唤醒：${msg.actionCard.pausedMentions.map((h) => `@${h}`).join(" ")}`,
+                                `Paused waking: ${msg.actionCard.pausedMentions.map((h) => `@${h}`).join(" ")}`,
+                              ),
                               { why: "recovery", about: "loop breaker" },
                             )}
                           </MessageActionCardHeaderDescription>
@@ -335,14 +355,14 @@ export function MessageStream({
                               size="sm"
                               onClick={() => onResolveLoopBreaker?.(msg.id, "continue")}
                             >
-                              继续 4 轮
+                              {t("继续 4 轮", "Continue 4 turns")}
                             </Button>
                             <Button
                               variant="outline"
                               size="sm"
                               onClick={() => onResolveLoopBreaker?.(msg.id, "stop")}
                             >
-                              保持停止
+                              {t("保持停止", "Stay paused")}
                             </Button>
                           </MessageActionCardActions>
                         ) : (
@@ -354,8 +374,8 @@ export function MessageStream({
                               appearance="soft"
                             >
                               {msg.actionCard.resolved === "continued"
-                                ? "已批准继续 4 轮"
-                                : "已停止自动接力"}
+                                ? t("已批准继续 4 轮", "Approved 4 more turns")
+                                : t("已停止自动接力", "Stopped automated handoff")}
                             </Badge>
                           </div>
                         )}
@@ -378,7 +398,7 @@ export function MessageStream({
                           </MessageActionCardHeaderTitle>
                           <MessageActionCardHeaderDescription>
                             {helperText(
-                              `${msg.actionCard.artifactKind.toUpperCase()} 产物${msg.actionCard.note ? ` · ${msg.actionCard.note}` : ""}`,
+                              `${msg.actionCard.artifactKind.toUpperCase()} ${t("产物", "artifact")}${msg.actionCard.note ? ` · ${msg.actionCard.note}` : ""}`,
                               { why: "audience", about: "artifact revision" },
                             )}
                           </MessageActionCardHeaderDescription>
@@ -393,7 +413,7 @@ export function MessageStream({
                               }
                             }}
                           >
-                            在侧栏打开预览
+                            {t("在侧栏打开预览", "Open preview in panel")}
                           </Button>
                         </MessageActionCardActions>
                       </MessageActionCardContent>
@@ -401,35 +421,100 @@ export function MessageStream({
                   </MessageItemEmbedded>
                 ) : null}
 
-                {msg.replyCount > 0 || msg.linkedTasks.length > 0 ? (
-                  <MessageItemFooter className="mt-1.5 flex flex-wrap items-center gap-2">
-                    {showThreadButton && msg.replyCount > 0 ? (
+                {hasThreadSummary || msg.linkedTasks.length > 0 ? (
+                  <MessageItemFooter className="mt-1.5 flex flex-col items-start gap-2">
+                    {hasThreadSummary ? (
                       <MessageReplies onClick={() => onOpenThread?.(msg.id)}>
                         <MessageRepliesSummary>
-                          {msg.replyCount} 条线程回复
+                          <MessageRepliesSummaryItem>
+                            <MessageSquareReply className="size-3.5" />
+                            <span>
+                              {msg.replyCount > 0
+                                ? t(
+                                    `${String(msg.replyCount)} 条线程回复`,
+                                    `${String(msg.replyCount)} thread ${msg.replyCount === 1 ? "reply" : "replies"}`,
+                                  )
+                                : t("正在线程中回复…", "Replying in thread…")}
+                            </span>
+                          </MessageRepliesSummaryItem>
                         </MessageRepliesSummary>
+
+                        {(msg.recentReplies ?? []).map((rep) => {
+                          const repAgent =
+                            rep.authorId === "me"
+                              ? null
+                              : agents.find(
+                                  (a) => a.id === rep.authorId || a.handle === rep.authorId,
+                                );
+                          const repSender =
+                            rep.authorId === "me"
+                              ? t("你", "You")
+                              : (repAgent?.name ?? rep.authorId);
+                          return (
+                            <MessageRepliesItem key={rep.id}>
+                              <ActorAvatar
+                                actorId={rep.authorId}
+                                agents={agents}
+                                size="2xs"
+                              />
+                              <MessageRepliesItemSender>
+                                {repSender}
+                              </MessageRepliesItemSender>
+                              <MessageRepliesItemContent>
+                                {rep.preview || t("（附件消息）", "(Attachment)")}
+                              </MessageRepliesItemContent>
+                              <MessageRepliesItemTime
+                                dateTime={new Date(rep.createdAt).toISOString()}
+                              >
+                                {formatTime(rep.createdAt)}
+                              </MessageRepliesItemTime>
+                            </MessageRepliesItem>
+                          );
+                        })}
+
+                        {activeThreadStreams.map((st) => {
+                          const stAgent = agents.find((a) => a.id === st.agentId);
+                          const stName = stAgent?.name ?? st.agentId;
+                          const stPreview =
+                            (!st.repliedViaCli && st.streamingText.trim()) ||
+                            st.activeToolTitle ||
+                            t("正在思考并准备回复…", "Thinking…");
+                          return (
+                            <MessageRepliesItem key={st.turnId}>
+                              <Spinner className="size-3 shrink-0" />
+                              <MessageRepliesItemSender>{stName}</MessageRepliesItemSender>
+                              <MessageRepliesItemContent>
+                                {stPreview.replace(/\s+/g, " ").slice(0, 120)}
+                              </MessageRepliesItemContent>
+                            </MessageRepliesItem>
+                          );
+                        })}
                       </MessageReplies>
                     ) : null}
 
-                    {msg.linkedTasks.map((t) => (
-                      <Badge
-                        key={t.id}
-                        variant={
-                          t.status === "done"
-                            ? "success"
-                            : t.status === "in_progress"
-                              ? "busy"
-                              : "default"
-                        }
-                        appearance="soft"
-                        className="cursor-pointer"
-                        onClick={() => onOpenTask?.(t.id)}
-                      >
-                        <ListTodo className="mr-1 inline size-3" />
-                        <TextMono size="meta">{t.ref}</TextMono>
-                        <span className="ml-1 max-w-44 truncate">{t.title}</span>
-                      </Badge>
-                    ))}
+                    {msg.linkedTasks.length > 0 ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        {msg.linkedTasks.map((tItem) => (
+                          <Badge
+                            key={tItem.id}
+                            variant={
+                              tItem.status === "done"
+                                ? "success"
+                                : tItem.status === "in_progress"
+                                  ? "busy"
+                                  : "default"
+                            }
+                            appearance="soft"
+                            className="cursor-pointer"
+                            onClick={() => onOpenTask?.(tItem.id)}
+                          >
+                            <ListTodo className="mr-1 inline size-3" />
+                            <TextMono size="meta">{tItem.ref}</TextMono>
+                            <span className="ml-1 max-w-44 truncate">{tItem.title}</span>
+                          </Badge>
+                        ))}
+                      </div>
+                    ) : null}
                   </MessageItemFooter>
                 ) : null}
               </MessageItemContent>
@@ -437,8 +522,8 @@ export function MessageStream({
               <MessageItemToolbar className="opacity-0 transition-opacity group-hover:opacity-100">
                 {msg.bodyMd ? (
                   <MessageItemToolbarButton
-                    aria-label="复制消息内容"
-                    title="复制消息内容"
+                    aria-label={t("复制消息内容", "Copy message")}
+                    title={t("复制消息内容", "Copy message")}
                     onClick={() => handleCopy(msg)}
                   >
                     {copiedId === msg.id ? (
@@ -450,8 +535,8 @@ export function MessageStream({
                 ) : null}
                 {isMe ? (
                   <MessageItemToolbarButton
-                    aria-label="编辑消息"
-                    title="编辑消息"
+                    aria-label={t("编辑消息", "Edit message")}
+                    title={t("编辑消息", "Edit message")}
                     onClick={() => {
                       setEditingId(msg.id);
                       setEditingBody(msg.bodyMd);
@@ -462,8 +547,9 @@ export function MessageStream({
                 ) : null}
                 {showThreadButton && onOpenThread ? (
                   <MessageItemToolbarButton
-                    aria-label="在线程中回复"
-                    title="在线程中回复"
+                    data-testid="reply-in-thread"
+                    aria-label={t("在线程中回复", "Reply in thread")}
+                    title={t("在线程中回复", "Reply in thread")}
                     onClick={() => onOpenThread(msg.id)}
                   >
                     <MessageSquareReply className="size-3.5" />
@@ -471,16 +557,16 @@ export function MessageStream({
                 ) : null}
                 {onCreateTaskFromMessage ? (
                   <MessageItemToolbarButton
-                    aria-label="转为任务"
-                    title="从此消息创建任务"
+                    aria-label={t("转为任务", "Create task")}
+                    title={t("从此消息创建任务", "Create task from message")}
                     onClick={() => onCreateTaskFromMessage(msg)}
                   >
                     <ListTodo className="size-3.5" />
                   </MessageItemToolbarButton>
                 ) : null}
                 <MessageItemToolbarButton
-                  aria-label="删除消息"
-                  title="删除消息"
+                  aria-label={t("删除消息", "Delete message")}
+                  title={t("删除消息", "Delete message")}
                   onClick={() => void window.raftLocal.deleteMessage(msg.id)}
                 >
                   <Trash2 className="size-3.5" />
@@ -531,7 +617,7 @@ export function MessageStream({
                   <MessageItemSenderBadges>
                     <Badge variant="busy" appearance="soft">
                       <Spinner className="mr-1 inline size-3" />
-                      实时生成中
+                      {t("实时生成中", "Generating")}
                     </Badge>
                     {agent ? (
                       <Badge variant="default" appearance="outline">
@@ -547,7 +633,7 @@ export function MessageStream({
                   onClick={() => void window.raftLocal.stopAgent(stream.agentId)}
                 >
                   <Square className="mr-1 size-2.5" />
-                  停止
+                  {t("停止", "Stop")}
                 </Button>
               </MessageItemHeader>
 
@@ -578,7 +664,7 @@ export function MessageStream({
                   />
                 ) : !stream.activeToolTitle ? (
                   <TextSans size="small" variant="note">
-                    正在思考并准备回复…
+                    {t("正在思考并准备回复…", "Thinking…")}
                   </TextSans>
                 ) : null}
               </MessageItemBody>

@@ -24,6 +24,7 @@ import type {
   RuntimeModelCatalog,
   RuntimeModelOption,
 } from "@shared/models";
+import { useI18n } from "../i18n";
 
 const DEFAULT_MODEL_SENTINEL = "__runtime_default__";
 const CUSTOM_MODEL_SENTINEL = "__custom_model__";
@@ -48,29 +49,27 @@ export function RuntimeConfigFields({
   onChange: (next: RuntimeConfigValue) => void;
 }) {
   const { resolvedMode } = useTheme();
+  const { t } = useI18n();
   const [catalog, setCatalog] = useState<RuntimeModelCatalog | null>(null);
   const [loadingModels, setLoadingModels] = useState(false);
   const [customMode, setCustomMode] = useState(false);
 
-  const fetchCatalog = useCallback(
-    async (rtId: string, dir: string) => {
-      setLoadingModels(true);
-      try {
-        const res = await window.raftLocal.listRuntimeModels(rtId, dir);
-        setCatalog(res);
-      } catch (err) {
-        setCatalog({
-          runtimeId: rtId,
-          status: "unavailable",
-          detail: err instanceof Error ? err.message : String(err),
-          models: [],
-        });
-      } finally {
-        setLoadingModels(false);
-      }
-    },
-    [],
-  );
+  const fetchCatalog = useCallback(async (rtId: string, dir: string) => {
+    setLoadingModels(true);
+    try {
+      const res = await window.raftLocal.listRuntimeModels(rtId, dir);
+      setCatalog(res);
+    } catch (err) {
+      setCatalog({
+        runtimeId: rtId,
+        status: "unavailable",
+        detail: err instanceof Error ? err.message : String(err),
+        models: [],
+      });
+    } finally {
+      setLoadingModels(false);
+    }
+  }, []);
 
   useEffect(() => {
     void fetchCatalog(value.runtimeId, cwd);
@@ -79,7 +78,7 @@ export function RuntimeConfigFields({
   const models: RuntimeModelOption[] = catalog?.models ?? [];
 
   const matchedModel = useMemo(
-    () => (value.modelId ? models.find((m) => m.id === value.modelId) ?? null : null),
+    () => (value.modelId ? (models.find((m) => m.id === value.modelId) ?? null) : null),
     [models, value.modelId],
   );
 
@@ -111,9 +110,15 @@ export function RuntimeConfigFields({
     return [...union];
   }, [matchedModel, models]);
 
+  const defaultModelLabel = t(
+    "默认模型 (跟随 CLI 配置)",
+    "Default model (follow CLI config)",
+  );
+  const customModelLabel = t("自定义输入模型 ID…", "Custom model ID…");
+
   const selectItems = useMemo(() => {
     const map: Record<string, string> = {
-      [DEFAULT_MODEL_SENTINEL]: "默认模型 (跟随 CLI 配置)",
+      [DEFAULT_MODEL_SENTINEL]: defaultModelLabel,
     };
     for (const m of models) {
       const prefix = m.providerName ? `${m.providerName} / ` : "";
@@ -123,9 +128,9 @@ export function RuntimeConfigFields({
           : "";
       map[m.id] = `${prefix}${m.displayName}${sub}`;
     }
-    map[CUSTOM_MODEL_SENTINEL] = "自定义输入模型 ID…";
+    map[CUSTOM_MODEL_SENTINEL] = customModelLabel;
     return map;
-  }, [models]);
+  }, [models, defaultModelLabel, customModelLabel]);
 
   const selectValue = customMode
     ? CUSTOM_MODEL_SENTINEL
@@ -136,7 +141,7 @@ export function RuntimeConfigFields({
   return (
     <div className="space-y-3">
       <Field>
-        <FieldLabel>本地运行时</FieldLabel>
+        <FieldLabel>{t("本地运行时", "Local Runtime")}</FieldLabel>
         <div className="grid grid-cols-2 gap-2 pt-1">
           {runtimes.map((rt) => {
             const selected = value.runtimeId === rt.id;
@@ -169,7 +174,7 @@ export function RuntimeConfigFields({
                   <div className="min-w-0">
                     <div className="truncate text-sm font-semibold">{rt.label}</div>
                     <TextMono size="meta" variant="note" className="truncate">
-                      {rt.available ? rt.detail : "未安装"}
+                      {rt.available ? rt.detail : t("未安装", "Not installed")}
                     </TextMono>
                   </div>
                 </div>
@@ -185,7 +190,7 @@ export function RuntimeConfigFields({
 
       <Field>
         <div className="flex items-center justify-between">
-          <FieldLabel>模型 (Model)</FieldLabel>
+          <FieldLabel>{t("模型 (Model)", "Model")}</FieldLabel>
           <Button
             type="button"
             variant="ghost"
@@ -198,7 +203,7 @@ export function RuntimeConfigFields({
             ) : (
               <RefreshCw className="mr-1 size-3" />
             )}
-            刷新模型列表
+            {t("刷新模型列表", "Refresh models")}
           </Button>
         </div>
 
@@ -270,7 +275,10 @@ export function RuntimeConfigFields({
 
             {customMode ? (
               <Input
-                placeholder="输入具体模型 ID（留空则使用默认模型）"
+                placeholder={t(
+                  "输入具体模型 ID（留空则使用默认模型）",
+                  "Enter model ID (leave empty for default)",
+                )}
                 value={value.modelId ?? ""}
                 onChange={(e) =>
                   onChange({
@@ -286,8 +294,14 @@ export function RuntimeConfigFields({
             <Input
               placeholder={
                 loadingModels
-                  ? "正在从本地 CLI 拉取可用模型…"
-                  : "留空使用默认模型，或手动输入模型 ID"
+                  ? t(
+                      "正在从本地 CLI 拉取可用模型…",
+                      "Fetching available models from local CLI…",
+                    )
+                  : t(
+                      "留空使用默认模型，或手动输入模型 ID",
+                      "Leave empty for default model, or enter model ID",
+                    )
               }
               value={value.modelId ?? ""}
               onChange={(e) =>
@@ -307,7 +321,7 @@ export function RuntimeConfigFields({
       </Field>
 
       <Field>
-        <FieldLabel>思考强度 (Reasoning Effort)</FieldLabel>
+        <FieldLabel>{t("思考强度 (Reasoning Effort)", "Reasoning Effort")}</FieldLabel>
         <div className="flex flex-wrap gap-1.5 pt-1">
           <Button
             type="button"
@@ -315,7 +329,7 @@ export function RuntimeConfigFields({
             variant={value.effort === null ? "accent" : "outline"}
             onClick={() => onChange({ ...value, effort: null })}
           >
-            Default
+            {t("默认", "Default")}
             {matchedModel?.defaultEffort ? ` (${matchedModel.defaultEffort})` : ""}
           </Button>
           {effortOptions.map((lv) => (
@@ -334,7 +348,7 @@ export function RuntimeConfigFields({
 
       {serviceTierOptions.length > 0 || value.serviceTier ? (
         <Field>
-          <FieldLabel>服务速度档位 (Service Tier)</FieldLabel>
+          <FieldLabel>{t("服务速度档位 (Service Tier)", "Service Tier")}</FieldLabel>
           <div className="flex flex-wrap gap-1.5 pt-1">
             <Button
               type="button"
@@ -342,21 +356,24 @@ export function RuntimeConfigFields({
               variant={value.serviceTier === null ? "accent" : "outline"}
               onClick={() => onChange({ ...value, serviceTier: null })}
             >
-              Standard
+              {t("标准", "Standard")}
             </Button>
-            {[...new Set([...serviceTierOptions, ...(value.serviceTier ? [value.serviceTier] : [])])].map(
-              (tier) => (
-                <Button
-                  key={tier}
-                  type="button"
-                  size="xs"
-                  variant={value.serviceTier === tier ? "accent" : "outline"}
-                  onClick={() => onChange({ ...value, serviceTier: tier })}
-                >
-                  {tier}
-                </Button>
-              ),
-            )}
+            {[
+              ...new Set([
+                ...serviceTierOptions,
+                ...(value.serviceTier ? [value.serviceTier] : []),
+              ]),
+            ].map((tier) => (
+              <Button
+                key={tier}
+                type="button"
+                size="xs"
+                variant={value.serviceTier === tier ? "accent" : "outline"}
+                onClick={() => onChange({ ...value, serviceTier: tier })}
+              >
+                {tier}
+              </Button>
+            ))}
           </div>
         </Field>
       ) : null}

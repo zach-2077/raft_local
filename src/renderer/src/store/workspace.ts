@@ -111,7 +111,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   workingByChannel: {},
   liveStreams: [],
   procs: [],
-  preferences: { desktopNotifications: true },
+  preferences: { desktopNotifications: true, language: "zh", replyInThread: true },
 
   messagesByChannel: {},
   threadMessagesByRoot: {},
