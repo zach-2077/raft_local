@@ -15,6 +15,11 @@ import { loadPreferences, savePreferences } from "../src/main/ipc/register";
 import { mergeShellEnvironment, parseShellEnvironment } from "../src/main/shell-env";
 import { detectMentionTrigger, filterMentionAgents } from "../src/shared/mentions";
 import {
+  createPixelAvatarCandidates,
+  generatePixelAvatarSvg,
+  getPixelAvatarDataUri,
+} from "../src/shared/pixel-avatar";
+import {
   DEFAULT_AGENT_CWD_TEMPLATE,
   type AgentProfile,
   type ChatMessage,
@@ -833,5 +838,97 @@ describe("RaftLocal core storage, wake router, and CLI bridge", () => {
       language: "en",
       replyInThread: false,
     });
+  });
+
+  it("isolates agent native sessions per channel and generates deterministic pixel avatars", async () => {
+    const { dir, store } = createTempWorkspace();
+    const general = store.getChannelBySlug("general")!;
+    const backendCh = store.createChannel({
+      slug: "backend-api",
+      name: "backend-api",
+    });
+
+    const bot = store.createAgent({
+      handle: "pixelbot",
+      name: "Pixel Bot",
+      avatarSeed: "pixelbot-custom-seed-1",
+      runtimeId: "claude",
+    });
+    expect(bot.avatarSeed).toBe("pixelbot-custom-seed-1");
+
+    const rerolled = store.updateAgent({
+      id: bot.id,
+      avatarSeed: "pixelbot-custom-seed-2",
+    });
+    expect(rerolled.avatarSeed).toBe("pixelbot-custom-seed-2");
+
+    // Deterministic SVG & data URI generation
+    const svgA1 = generatePixelAvatarSvg("pixelbot-custom-seed-2");
+    const svgA2 = generatePixelAvatarSvg("pixelbot-custom-seed-2");
+    const svgB = generatePixelAvatarSvg("completely-different-bot");
+    expect(svgA1).toBe(svgA2);
+    expect(svgA1).toContain('viewBox="0 0 14 14"');
+    expect(svgA1).not.toBe(svgB);
+    expect(getPixelAvatarDataUri("pixelbot-custom-seed-2")).toMatch(
+      /^data:image\/svg\+xml;utf8,/,
+    );
+    expect(createPixelAvatarCandidates("pixelbot", 6)).toHaveLength(6);
+
+    // Per-channel native session isolation in SQLite
+    store.setChannelMembers(backendCh.id, [bot.id]);
+    const dmCh = store.openDm(bot.id);
+    store.setAgentChannelSessionId(bot.id, general.id, "sess_general_111");
+    store.setAgentChannelSessionId(bot.id, backendCh.id, "sess_backend_222");
+    store.setAgentChannelSessionId(bot.id, dmCh.id, "sess_dm_333");
+
+    expect(store.getAgentChannelSessionId(bot.id, general.id)).toBe("sess_general_111");
+    expect(store.getAgentChannelSessionId(bot.id, backendCh.id)).toBe("sess_backend_222");
+    expect(store.getAgentChannelSessionId(bot.id, dmCh.id)).toBe("sess_dm_333");
+    expect(store.listAgentChannelSessions(bot.id)).toHaveLength(3);
+
+    // Resetting one channel session leaves other channels untouched
+    store.clearAgentChannelSessions(bot.id, general.id);
+    expect(store.getAgentChannelSessionId(bot.id, general.id)).toBeNull();
+    expect(store.getAgentChannelSessionId(bot.id, backendCh.id)).toBe("sess_backend_222");
+    expect(store.getAgentChannelSessionId(bot.id, dmCh.id)).toBe("sess_dm_333");
+
+    // WakeRouter passes distinct channelId per channel turn
+    const runner = new FakeTurnRunner(dir);
+    const router = new WakeRouter({
+      store,
+      runner,
+      callbacks: {
+        onMessageAdded: () => {},
+        onMessageUpdated: () => {},
+        onWorkingChanged: () => {},
+      },
+    });
+    router.configureBridge({
+      bridgeUrl: "http://127.0.0.1:9999",
+      bridgeToken: "tok",
+      cliBinDir: dir,
+      cliBinPath: CLI_PATH,
+    });
+
+    const mGeneral = store.appendMessage({
+      channelId: general.id,
+      authorId: "me",
+      bodyMd: "Ping in general @pixelbot",
+    });
+    const mBackend = store.appendMessage({
+      channelId: backendCh.id,
+      authorId: "me",
+      bodyMd: "Ping in backend @pixelbot",
+    });
+    router.handleMessagePosted(mGeneral);
+    router.handleMessagePosted(mBackend);
+    await router.drain();
+
+    const calledChannels = runner.calls.map((c) => c.channelId).sort();
+    expect(calledChannels).toEqual([backendCh.id, general.id].sort());
+
+    // Changing runtimeId clears all channel session bindings cleanly
+    store.updateAgent({ id: bot.id, runtimeId: "codex" });
+    expect(store.listAgentChannelSessions(bot.id)).toHaveLength(0);
   });
 });

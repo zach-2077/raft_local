@@ -72,6 +72,7 @@ export function createMainWindow(): BrowserWindow {
               let mentionAutofilled = "";
               let uninvitedMentionBlocked = false;
               let i18nSwitchOk = false;
+              let pixelAvatarRendered = false;
               let agentsAfterDelete = -1;
               let mediaProtocolOk = false;
               let threadPanelWidth = 0;
@@ -174,7 +175,16 @@ export function createMainWindow(): BrowserWindow {
                     await sleep(120);
                     const zhText = document.body?.innerText ?? "";
                     const zhOk =
-                      zhText.includes("最近活动") && zhText.includes("运行时配置");
+                      zhText.includes("最近活动") &&
+                      zhText.includes("运行时配置") &&
+                      zhText.includes("按频道独立隔离");
+                    const avatarImg = document.querySelector(
+                      '[data-slot="avatar-image"]',
+                    );
+                    pixelAvatarRendered = Boolean(
+                      avatarImg &&
+                        avatarImg.getAttribute("src")?.startsWith("data:image/svg+xml"),
+                    );
 
                     // Switch UI language to English and verify immediate English rendering
                     await window.raftLocal.setPreferences({ language: "en" });
@@ -218,6 +228,7 @@ export function createMainWindow(): BrowserWindow {
                   mentionAutofilled === "hi @testbot " &&
                   uninvitedMentionBlocked &&
                   i18nSwitchOk &&
+                  pixelAvatarRendered &&
                   threadPanelWidth > 250 &&
                   profilePanelWidth > 250 &&
                   agentsAfterDelete === 0,
@@ -233,6 +244,7 @@ export function createMainWindow(): BrowserWindow {
                 mentionAutofilled,
                 uninvitedMentionBlocked,
                 i18nSwitchOk,
+                pixelAvatarRendered,
                 threadPanelWidth,
                 profilePanelWidth,
                 agentsAfterDelete,
