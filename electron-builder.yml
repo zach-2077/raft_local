@@ -1,5 +1,6 @@
 appId: local.raft.desktop
 productName: RaftLocal
+asar: false
 directories:
   buildResources: build
   output: release

@@ -157,3 +157,29 @@
 
 - `pnpm check`：TypeScript 类型检查（Node + Web）与 Vitest 单元测试全部通过（覆盖 SQLite 读写与 FTS5、`WakeRouter` 增量游标、4 轮接力熔断、stdout 自动回帖去重、`LoopbackBridge` Token 鉴权与 `lraft` CLI 全链路）。
 - `pnpm build`：主进程、Preload、Renderer 与 `lraft` CLI 产物完整构建无报错，Electron 冒烟启动正常。
+
+## 9. 第四期实施计划（日常主力体验打磨）
+
+在第一至三期全部落地的基础上，第四期补齐以下 4 块能力：
+
+### 9.1 实时流式输出与内联工具状态
+- `OarAgentHost.runTurn` 增加 `onStreamUpdate` 回调，按 80ms 节流订阅根 Agent 的 `text_delta`、`reasoning`、`tool_call_started` 与 `tool_call_ended` 事件。
+- `WakeRouter` 维护活跃回合表 `LiveAgentStream`（按 `channelId`、`threadRootId`、`taskId` 归属），一旦本轮检测到 `lraft message send` 已发正式消息则隐藏流式草稿，避免双气泡。
+- 渲染层 `MessageStream` 在对应会话底部实时渲染流式 Markdown 气泡、当前工具动作胶囊与内联「停止」按钮。
+
+### 9.2 截图粘贴、拖拽上传与多模态附件
+- SQLite 升级到 `SCHEMA_VERSION = 3`（无损迁移）：为 `messages` 表增加 `attachments_json TEXT NOT NULL DEFAULT '[]'`；附件原文件保存在 `<dataDir>/attachments/` 下。
+- 主进程注册受控自定义协议 `raftlocal-media://attachment/<id>`，仅按附件 ID 读取已登记的本地附件文件，兼容开发态 `http://` 与打包态 `file://`。
+- `ChatComposer` 接入 `@botiverse/raft-ui` 的 `ComposerAttachments` 与 `ComposerDropOverlay`，支持 `⌘V` 粘贴剪贴板截图、拖拽文件与点击回形针选择文件。
+- `OarAgentHost` 在 `session.capabilities.images === true` 时通过 `promptAndWait(..., { images })` 原生投递图片输入，并在唤醒提示词中附带所有附件的本地绝对路径供 CLI 读取。
+
+### 9.3 频道、消息、任务与 Artifacts 编辑删除闭环
+- 频道：支持修改频道名称/标识/简介，支持删除自定义公共频道（保护默认 `#general` 与私聊频道）。
+- 消息：`MessageItemToolbar` 增加复制全文、编辑本人消息、删除消息动作（自动联动 FTS5 触发器更新全文索引）。
+- 任务：`TaskDetailColumn` 与 `lraft task delete` 支持编辑任务标题/描述及删除任务。
+- 产物：新增新建产物弹窗（可选 Markdown / HTML 与标题），并在 `ArtifactColumn` 内支持直接在线编辑源码保存为 `v(N+1)` 新版本以及删除产物。
+
+### 9.4 独立 `RaftLocal.app` 打包与 macOS 原生通知
+- 主进程在广播快照时同步计算总未读数并更新 macOS Dock 未读角标（`app.dock.setBadge`）。
+- 窗口处于后台时，Agent 回复消息、发布产物或运行报错触发 macOS 原生 `Notification`（可在 `Settings` 页开关），点击通知唤醒窗口并跳转到对应频道。
+- 完善 `electron-builder.yml`（保留 `node_modules` 子进程可执行结构与 `extraResources` 中的 `lraft` CLI），验证 `pnpm package:mac` 产出的 `release/mac-arm64/RaftLocal.app` 可独立启动运行。
