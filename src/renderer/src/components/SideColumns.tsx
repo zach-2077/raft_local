@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { LIBRARY_CDNS, presets } from "@botiverse/porthole";
 import { PortholeFrame } from "@botiverse/porthole/react";
 import {
@@ -169,6 +169,11 @@ function ThreadColumn({ rootMessageId }: { rootMessageId: string }) {
   const threadStreams = allLiveStreams.filter(
     (st) => st.threadRootId === rootMessageId && st.taskId === null,
   );
+  const threadEndRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    threadEndRef.current?.scrollIntoView({ block: "end" });
+  }, [replies.length, threadStreams.length, rootMessageId]);
 
   return (
     <ThreadPanelRoot className="flex h-full flex-col border-l border-line-seam">
@@ -188,42 +193,44 @@ function ThreadColumn({ rootMessageId }: { rootMessageId: string }) {
       </ThreadPanelHeader>
 
       <ThreadPanelBody className="min-h-0 flex-1">
-        <PanelScrollViewport className="h-full">
-          {rootMsg ? (
-            <ThreadPanelOriginalMessage>
-              <MessageStream
-                messages={[rootMsg]}
-                agents={agents}
-                showThreadButton={false}
-                onOpenAgent={(id) => void openAgentProfile(id)}
-                onOpenArtifact={(id) => void openArtifact(id)}
-                onOpenTask={(id) => void openTaskDetail(id)}
-              />
-            </ThreadPanelOriginalMessage>
-          ) : null}
+        <MessageStream
+          messages={replies}
+          agents={agents}
+          liveStreams={threadStreams}
+          showThreadButton={false}
+          showEmptyState={false}
+          headerContent={
+            <>
+              {rootMsg ? (
+                <ThreadPanelOriginalMessage>
+                  <MessageStream
+                    bare
+                    messages={[rootMsg]}
+                    agents={agents}
+                    showThreadButton={false}
+                    onOpenAgent={(id) => void openAgentProfile(id)}
+                    onOpenArtifact={(id) => void openArtifact(id)}
+                    onOpenTask={(id) => void openTaskDetail(id)}
+                  />
+                </ThreadPanelOriginalMessage>
+              ) : null}
 
-          <ThreadPanelReplyCount className="px-4 py-1.5">
-            {t(
-              `${String(replies.length)} 条回复`,
-              `${String(replies.length)} ${replies.length === 1 ? "reply" : "replies"}`,
-            )}
-          </ThreadPanelReplyCount>
-
-          {replies.length > 0 || threadStreams.length > 0 ? (
-            <MessageStream
-              messages={replies}
-              agents={agents}
-              liveStreams={threadStreams}
-              showThreadButton={false}
-              onOpenAgent={(id) => void openAgentProfile(id)}
-              onOpenArtifact={(id) => void openArtifact(id)}
-              onOpenTask={(id) => void openTaskDetail(id)}
-              onResolveLoopBreaker={(msgId, decision) => {
-                void window.raftLocal.resolveLoopBreaker(msgId, decision);
-              }}
-            />
-          ) : null}
-        </PanelScrollViewport>
+              <ThreadPanelReplyCount className="px-4 py-1.5">
+                {t(
+                  `${String(replies.length)} 条回复`,
+                  `${String(replies.length)} ${replies.length === 1 ? "reply" : "replies"}`,
+                )}
+              </ThreadPanelReplyCount>
+            </>
+          }
+          footerContent={<div ref={threadEndRef} />}
+          onOpenAgent={(id) => void openAgentProfile(id)}
+          onOpenArtifact={(id) => void openArtifact(id)}
+          onOpenTask={(id) => void openTaskDetail(id)}
+          onResolveLoopBreaker={(msgId, decision) => {
+            void window.raftLocal.resolveLoopBreaker(msgId, decision);
+          }}
+        />
       </ThreadPanelBody>
 
       {activeChannelId ? (
@@ -572,15 +579,13 @@ function TaskDetailColumn({ taskId }: { taskId: string }) {
       </div>
 
       <PanelBody className="min-h-0 flex-1">
-        <PanelScrollViewport className="h-full">
-          <MessageStream
-            messages={taskMessages}
-            agents={agents}
-            liveStreams={taskStreams}
-            showThreadButton={false}
-            onOpenAgent={(id) => void openAgentProfile(id)}
-          />
-        </PanelScrollViewport>
+        <MessageStream
+          messages={taskMessages}
+          agents={agents}
+          liveStreams={taskStreams}
+          showThreadButton={false}
+          onOpenAgent={(id) => void openAgentProfile(id)}
+        />
       </PanelBody>
 
       <PanelFooter>
@@ -1226,12 +1231,18 @@ function AgentProfileColumn({ agentId }: { agentId: string }) {
                     @{agent.handle}
                   </TextMono>
                   <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                    <Badge variant="information" appearance="soft">
-                      {runtimeIcon ? (
-                        <img src={runtimeIcon} alt="" className="size-3 shrink-0" />
-                      ) : null}
-                      {runtimeLabel}
-                    </Badge>
+                    {runtimeIcon ? (
+                      <img
+                        src={runtimeIcon}
+                        alt={runtimeLabel}
+                        title={runtimeLabel}
+                        className="size-4 shrink-0"
+                      />
+                    ) : (
+                      <Badge variant="information" appearance="soft">
+                        {runtimeLabel}
+                      </Badge>
+                    )}
                     {agent.modelId ?? inspect?.usage.reportedModel ? (
                       <Badge variant="default" appearance="outline">
                         {agent.modelId ?? inspect?.usage.reportedModel}

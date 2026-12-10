@@ -13,7 +13,6 @@ import {
   PanelHeaderIcon,
   PanelHeading,
   PanelMeta,
-  PanelScrollViewport,
   PanelTitle,
   PanelToggleAction,
 } from "@botiverse/raft-ui";
@@ -268,52 +267,50 @@ export function ChannelView() {
 
       <ConversationPanelContent className="flex min-h-0 flex-1 flex-col">
         <ConversationPanelBody className="min-h-0 flex-1">
-          <PanelScrollViewport className="h-full">
-            <MessageStream
-              messages={messages}
-              agents={agents}
-              liveStreams={liveStreams}
-              threadLiveStreams={threadLiveStreams}
-              onOpenThread={(msgId) => {
-                void openThread(msgId);
-              }}
-              onOpenAgent={(agentId) => {
-                void openAgentProfile(agentId);
-              }}
-              onOpenArtifact={(artId) => {
-                void openArtifact(artId);
-              }}
-              onOpenTask={(taskId) => {
-                void openTaskDetail(taskId);
-              }}
-              onCreateTaskFromMessage={(msg) => {
-                const firstMention = msg.mentions.find((m) => m !== "me");
-                const mentionedChannelAgent = firstMention
-                  ? channelAgents.find(
-                      (a) => a.handle.toLowerCase() === firstMention.toLowerCase(),
-                    )
-                  : null;
-                void window.raftLocal
-                  .createTask({
-                    channelId: channel.id,
-                    title:
-                      msg.bodyMd.split("\n")[0]?.slice(0, 100) ||
-                      t("跟进任务", "Follow-up task"),
-                    description: msg.bodyMd,
-                    sourceMessageId: msg.id,
-                    assigneeId:
-                      mentionedChannelAgent?.id ?? (dmAgent ? dmAgent.id : null),
-                  })
-                  .then((task) => {
-                    void openTaskDetail(task.id);
-                  });
-              }}
-              onResolveLoopBreaker={(messageId, decision) => {
-                void window.raftLocal.resolveLoopBreaker(messageId, decision);
-              }}
-            />
-            <div ref={scrollEndRef} />
-          </PanelScrollViewport>
+          <MessageStream
+            messages={messages}
+            agents={agents}
+            liveStreams={liveStreams}
+            threadLiveStreams={threadLiveStreams}
+            footerContent={<div ref={scrollEndRef} />}
+            onOpenThread={(msgId) => {
+              void openThread(msgId);
+            }}
+            onOpenAgent={(agentId) => {
+              void openAgentProfile(agentId);
+            }}
+            onOpenArtifact={(artId) => {
+              void openArtifact(artId);
+            }}
+            onOpenTask={(taskId) => {
+              void openTaskDetail(taskId);
+            }}
+            onCreateTaskFromMessage={(msg) => {
+              const firstMention = msg.mentions.find((m) => m !== "me");
+              const mentionedChannelAgent = firstMention
+                ? channelAgents.find(
+                    (a) => a.handle.toLowerCase() === firstMention.toLowerCase(),
+                  )
+                : null;
+              void window.raftLocal
+                .createTask({
+                  channelId: channel.id,
+                  title:
+                    msg.bodyMd.split("\n")[0]?.slice(0, 100) ||
+                    t("跟进任务", "Follow-up task"),
+                  description: msg.bodyMd,
+                  sourceMessageId: msg.id,
+                  assigneeId:
+                    mentionedChannelAgent?.id ?? (dmAgent ? dmAgent.id : null),
+                })
+                .then((task) => {
+                  void openTaskDetail(task.id);
+                });
+            }}
+            onResolveLoopBreaker={(messageId, decision) => {
+              void window.raftLocal.resolveLoopBreaker(messageId, decision);
+            }}
+          />
         </ConversationPanelBody>
 
         <ConversationPanelFooter>

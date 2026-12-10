@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
   Badge,
   Button,
@@ -90,6 +90,10 @@ export function MessageStream({
   liveStreams = [],
   threadLiveStreams = [],
   showThreadButton = true,
+  bare = false,
+  showEmptyState = true,
+  headerContent,
+  footerContent,
   onOpenThread,
   onOpenAgent,
   onOpenArtifact,
@@ -102,6 +106,10 @@ export function MessageStream({
   liveStreams?: LiveAgentStream[];
   threadLiveStreams?: LiveAgentStream[];
   showThreadButton?: boolean;
+  bare?: boolean;
+  showEmptyState?: boolean;
+  headerContent?: ReactNode;
+  footerContent?: ReactNode;
   onOpenThread?: (messageId: string) => void;
   onOpenAgent?: (agentId: string) => void;
   onOpenArtifact?: (artifactId: string) => void;
@@ -135,10 +143,18 @@ export function MessageStream({
 
     return (
       <>
-        <Badge variant="default" appearance="soft">
-          {rtIcon ? <img src={rtIcon} alt="" className="size-3 shrink-0" /> : null}
-          {rtLabel}
-        </Badge>
+        {rtIcon ? (
+          <img
+            src={rtIcon}
+            alt={rtLabel}
+            title={rtLabel}
+            className="size-3.5 shrink-0"
+          />
+        ) : (
+          <Badge variant="default" appearance="soft">
+            {rtLabel}
+          </Badge>
+        )}
         {modelLabel ? (
           <Badge variant="default" appearance="outline">
             {modelLabel}
@@ -148,7 +164,7 @@ export function MessageStream({
     );
   };
 
-  if (messages.length === 0 && liveStreams.length === 0) {
+  if (showEmptyState && !bare && messages.length === 0 && liveStreams.length === 0) {
     return (
       <div className="flex h-full items-center justify-center p-8">
         <EmptyState>
@@ -193,11 +209,12 @@ export function MessageStream({
 
   let lastDay = "";
 
-  return (
-    <MessageList className="py-3">
+  const itemsContent = (
+    <>
+      {headerContent}
       {messages.map((msg) => {
         const day = formatDay(msg.createdAt, isZh);
-        const showDayDivider = day !== lastDay;
+        const showDayDivider = !bare && day !== lastDay;
         lastDay = day;
 
         const isMe = msg.authorId === "me";
@@ -696,6 +713,13 @@ export function MessageStream({
           </MessageItem>
         );
       })}
-    </MessageList>
+      {footerContent}
+    </>
   );
+
+  if (bare) {
+    return itemsContent;
+  }
+
+  return <MessageList className="py-3">{itemsContent}</MessageList>;
 }

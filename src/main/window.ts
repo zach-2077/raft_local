@@ -78,6 +78,7 @@ export function createMainWindow(): BrowserWindow {
               let agentsAfterDelete = -1;
               let mediaProtocolOk = false;
               let threadPanelWidth = 0;
+              let threadSingleScroller = false;
               let profilePanelWidth = 0;
               let newChannelInitialAgents = -1;
 
@@ -155,6 +156,13 @@ export function createMainWindow(): BrowserWindow {
                   await sleep(120);
                   const tp = document.querySelector('[data-slot="thread-panel-root"]');
                   threadPanelWidth = tp ? Math.round(tp.getBoundingClientRect().width) : 0;
+                  const threadViewports = tp
+                    ? tp.querySelectorAll('[data-slot="message-list-viewport"]').length
+                    : 0;
+                  const nestedPanelViewports = tp
+                    ? tp.querySelectorAll('[data-slot="panel-scroll-viewport"]').length
+                    : 0;
+                  threadSingleScroller = threadViewports === 1 && nestedPanelViewports === 0;
                 }
 
                 // Switch to #fresh-room (where @testbot is NOT a member) and confirm @te does NOT suggest @testbot
@@ -275,6 +283,7 @@ export function createMainWindow(): BrowserWindow {
                   userAvatarCustomOk &&
                   fontTypographyOk &&
                   headerAligned &&
+                  threadSingleScroller &&
                   threadPanelWidth > 250 &&
                   profilePanelWidth > 250 &&
                   agentsAfterDelete === 0,
@@ -295,6 +304,7 @@ export function createMainWindow(): BrowserWindow {
                 fontTypographyOk,
                 headerAligned,
                 headerCenterDelta,
+                threadSingleScroller,
                 threadPanelWidth,
                 profilePanelWidth,
                 agentsAfterDelete,
