@@ -118,6 +118,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     userName: "",
     userAvatarSeed: null,
     userAvatarImageUrl: null,
+    fontFamily: "system",
+    fontSize: 14,
   },
 
   messagesByChannel: {},

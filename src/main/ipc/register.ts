@@ -37,7 +37,16 @@ const DEFAULT_PREFERENCES: WorkspacePreferences = {
   userName: "",
   userAvatarSeed: null,
   userAvatarImageUrl: null,
+  fontFamily: "system",
+  fontSize: 14,
 };
+
+function clampFontSize(val: unknown): number {
+  if (typeof val !== "number" || !Number.isFinite(val)) {
+    return DEFAULT_PREFERENCES.fontSize;
+  }
+  return Math.min(20, Math.max(12, Math.round(val)));
+}
 
 export function loadPreferences(preferencesPath: string): WorkspacePreferences {
   if (!existsSync(preferencesPath)) return { ...DEFAULT_PREFERENCES };
@@ -65,6 +74,11 @@ export function loadPreferences(preferencesPath: string): WorkspacePreferences {
         typeof parsed.userAvatarImageUrl === "string" && parsed.userAvatarImageUrl.trim()
           ? parsed.userAvatarImageUrl.trim()
           : null,
+      fontFamily:
+        typeof parsed.fontFamily === "string" && parsed.fontFamily.trim()
+          ? parsed.fontFamily.trim().slice(0, 64)
+          : DEFAULT_PREFERENCES.fontFamily,
+      fontSize: clampFontSize(parsed.fontSize),
     };
   } catch {
     return { ...DEFAULT_PREFERENCES };
@@ -120,6 +134,22 @@ export function registerIpcHandlers(deps: {
 } {
   let cachedRuntimes: RuntimeAvailability[] | null = null;
   let preferences = loadPreferences(deps.preferencesPath);
+  const reportedModelCache = new Map<string, string | null>();
+
+  const enrichAgents = (): WorkspaceSnapshot["agents"] => {
+    return deps.store.listAgents().map((ag) => {
+      if (ag.modelId && ag.modelId !== "default") {
+        return { ...ag, reportedModel: ag.modelId };
+      }
+      if (!reportedModelCache.has(ag.id) || ag.status === "working") {
+        reportedModelCache.set(
+          ag.id,
+          deps.jsonl.summarizeAgentUsage(ag.id).reportedModel,
+        );
+      }
+      return { ...ag, reportedModel: reportedModelCache.get(ag.id) ?? null };
+    });
+  };
 
   const buildSnapshot = async (): Promise<WorkspaceSnapshot> => {
     if (!cachedRuntimes) {
@@ -130,7 +160,7 @@ export function registerIpcHandlers(deps: {
     return {
       dataDir: deps.dataDir,
       computerName: hostname(),
-      agents: deps.store.listAgents(),
+      agents: enrichAgents(),
       channels,
       tasks: deps.store.listTasks(),
       artifacts: deps.store.listArtifacts(),
@@ -254,6 +284,7 @@ export function registerIpcHandlers(deps: {
         prev.serviceTier !== updated.serviceTier ||
         prev.systemPrompt !== updated.systemPrompt)
     ) {
+      reportedModelCache.delete(updated.id);
       await deps.host.reconfigureAgent(updated.id);
     }
     await broadcastSnapshot();
@@ -595,6 +626,12 @@ export function registerIpcHandlers(deps: {
                   ? patch.userAvatarImageUrl.trim()
                   : null,
             }
+          : {}),
+        ...(typeof patch.fontFamily === "string" && patch.fontFamily.trim()
+          ? { fontFamily: patch.fontFamily.trim().slice(0, 64) }
+          : {}),
+        ...(typeof patch.fontSize === "number"
+          ? { fontSize: clampFontSize(patch.fontSize) }
           : {}),
       });
       await broadcastSnapshot();

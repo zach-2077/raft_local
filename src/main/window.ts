@@ -237,8 +237,9 @@ export function createMainWindow(): BrowserWindow {
                 agentsAfterDelete = snap.agents.length;
               }
 
-              // Verify top-bar user avatar button navigates to Settings and applies custom pixel avatar
+              // Verify top-bar user avatar button navigates to Settings, applies custom pixel avatar, and updates font & fontSize tokens
               let userAvatarCustomOk = false;
+              let fontTypographyOk = false;
               const topAvatarBtn = document.querySelector('[data-testid="topbar-user-avatar"]');
               if (topAvatarBtn) {
                 topAvatarBtn.click();
@@ -252,6 +253,12 @@ export function createMainWindow(): BrowserWindow {
                     topImg && topImg.getAttribute("src")?.startsWith("data:image/svg+xml"),
                   );
                 }
+                await window.raftLocal.setPreferences({ fontFamily: "serif", fontSize: 16 });
+                await sleep(80);
+                const rootStyle = document.documentElement.style;
+                fontTypographyOk =
+                  rootStyle.getPropertyValue("--text-body") === "16px" &&
+                  rootStyle.getPropertyValue("--sans-font").includes("New York");
               }
 
               return {
@@ -266,6 +273,7 @@ export function createMainWindow(): BrowserWindow {
                   i18nSwitchOk &&
                   pixelAvatarRendered &&
                   userAvatarCustomOk &&
+                  fontTypographyOk &&
                   headerAligned &&
                   threadPanelWidth > 250 &&
                   profilePanelWidth > 250 &&
@@ -284,6 +292,7 @@ export function createMainWindow(): BrowserWindow {
                 i18nSwitchOk,
                 pixelAvatarRendered,
                 userAvatarCustomOk,
+                fontTypographyOk,
                 headerAligned,
                 headerCenterDelta,
                 threadPanelWidth,

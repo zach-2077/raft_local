@@ -9,6 +9,7 @@ body,
   width: 100%;
   background: var(--layer-canvas);
   color: var(--foreground);
+  font-family: var(--sans-font, system-ui, sans-serif);
 }
 
 .app-drag-region {

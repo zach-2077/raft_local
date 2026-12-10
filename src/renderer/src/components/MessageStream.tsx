@@ -44,9 +44,9 @@ import {
   Textarea,
   TextMono,
   TextSans,
+  useTheme,
 } from "@botiverse/raft-ui";
 import {
-  Bot,
   Check,
   Copy,
   FileCode2,
@@ -114,8 +114,39 @@ export function MessageStream({
   const [editingBody, setEditingBody] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
   const userName = useWorkspaceStore((s) => s.preferences.userName);
+  const runtimes = useWorkspaceStore((s) => s.runtimes);
   const setDestination = useWorkspaceStore((s) => s.setDestination);
+  const { resolvedMode } = useTheme();
   const { isZh, t } = useI18n();
+
+  const renderAgentIdentityBadges = (agent: AgentProfile | null | undefined) => {
+    if (!agent) return null;
+    const rt = runtimes.find((r) => r.id === agent.runtimeId) ?? null;
+    const rtLabel = rt?.label ?? agent.runtimeId;
+    const rtIcon = rt
+      ? resolvedMode === "dark"
+        ? rt.iconDark
+        : rt.iconLight
+      : undefined;
+    const modelLabel =
+      agent.modelId && agent.modelId !== "default"
+        ? agent.modelId
+        : (agent.reportedModel ?? null);
+
+    return (
+      <>
+        <Badge variant="default" appearance="soft">
+          {rtIcon ? <img src={rtIcon} alt="" className="size-3 shrink-0" /> : null}
+          {rtLabel}
+        </Badge>
+        {modelLabel ? (
+          <Badge variant="default" appearance="outline">
+            {modelLabel}
+          </Badge>
+        ) : null}
+      </>
+    );
+  };
 
   if (messages.length === 0 && liveStreams.length === 0) {
     return (
@@ -232,17 +263,7 @@ export function MessageStream({
                           {t("你", "You")}
                         </Badge>
                       ) : (
-                        <>
-                          <Badge variant="default" appearance="soft">
-                            <Bot className="size-3" />
-                            Agent
-                          </Badge>
-                          {agent ? (
-                            <Badge variant="default" appearance="outline">
-                              {agent.runtimeId}
-                            </Badge>
-                          ) : null}
-                        </>
+                        renderAgentIdentityBadges(agent)
                       )}
                     </MessageItemSenderBadges>
                   </MessageItemSenderGroup>
@@ -627,15 +648,11 @@ export function MessageStream({
                     {senderName}
                   </MessageItemSenderButton>
                   <MessageItemSenderBadges>
+                    {renderAgentIdentityBadges(agent)}
                     <Badge variant="busy" appearance="soft">
                       <Spinner />
                       {t("实时生成中", "Generating")}
                     </Badge>
-                    {agent ? (
-                      <Badge variant="default" appearance="outline">
-                        {agent.runtimeId}
-                      </Badge>
-                    ) : null}
                   </MessageItemSenderBadges>
                 </MessageItemSenderGroup>
 

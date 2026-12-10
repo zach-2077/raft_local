@@ -22,6 +22,7 @@ export interface AgentProfile {
   description: string;
   runtimeId: string;
   modelId: string | null;
+  reportedModel?: string | null;
   effort: string | null;
   serviceTier: string | null;
   cwd: string;
@@ -281,6 +282,8 @@ export interface WorkspacePreferences {
   userName: string;
   userAvatarSeed: string | null;
   userAvatarImageUrl: string | null;
+  fontFamily: string;
+  fontSize: number;
 }
 
 export interface AgentChannelSessionBinding {

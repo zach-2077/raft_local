@@ -1226,19 +1226,17 @@ function AgentProfileColumn({ agentId }: { agentId: string }) {
                     @{agent.handle}
                   </TextMono>
                   <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                    <Badge variant="default" appearance="soft">
-                      Agent
-                    </Badge>
                     <Badge variant="information" appearance="soft">
                       {runtimeIcon ? (
-                        <img
-                          src={runtimeIcon}
-                          alt=""
-                          className="mr-1 inline size-3"
-                        />
+                        <img src={runtimeIcon} alt="" className="size-3 shrink-0" />
                       ) : null}
                       {runtimeLabel}
                     </Badge>
+                    {agent.modelId ?? inspect?.usage.reportedModel ? (
+                      <Badge variant="default" appearance="outline">
+                        {agent.modelId ?? inspect?.usage.reportedModel}
+                      </Badge>
+                    ) : null}
                     {agent.status === "working" ? (
                       <Badge variant="busy" appearance="soft">
                         {t("运行中", "Working")}

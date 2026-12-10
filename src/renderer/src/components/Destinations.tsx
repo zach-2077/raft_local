@@ -762,6 +762,12 @@ export function SettingsDestination() {
   const { t } = useI18n();
 
   const [nameDraft, setNameDraft] = useState(preferences.userName);
+  const isPresetFont = ["system", "modern", "serif", "mono"].includes(
+    preferences.fontFamily,
+  );
+  const [customFontDraft, setCustomFontDraft] = useState(
+    isPresetFont ? "" : preferences.fontFamily,
+  );
   const [pixelCandidates, setPixelCandidates] = useState<string[]>(() =>
     createPixelAvatarCandidates(preferences.userName || "me", 6),
   );
@@ -769,6 +775,13 @@ export function SettingsDestination() {
   useEffect(() => {
     setNameDraft(preferences.userName);
   }, [preferences.userName]);
+
+  useEffect(() => {
+    const preset = ["system", "modern", "serif", "mono"].includes(
+      preferences.fontFamily,
+    );
+    setCustomFontDraft(preset ? "" : preferences.fontFamily);
+  }, [preferences.fontFamily]);
 
   const runningCount = procs.filter((p) => p.status === "running").length;
   const hasCustomAvatar = Boolean(
@@ -1003,6 +1016,111 @@ export function SettingsDestination() {
                   <SegmentedControlLabel>{t("跟随系统", "System")}</SegmentedControlLabel>
                 </SegmentedControlItem>
               </SegmentedControl>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>{t("字体与字号", "Font & Font Size")}</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4 pt-2">
+              <div className="space-y-2">
+                <TextSans size="small" variant="note">
+                  {t(
+                    "选择预设字体或输入本机已安装字体名称；支持快捷键 ⌘+ / ⌘- / ⌘0 调整字号。",
+                    "Pick a font preset or enter any installed macOS font name. Shortcuts ⌘+ / ⌘- / ⌘0 adjust font size.",
+                  )}
+                </TextSans>
+                <SegmentedControl
+                  value={isPresetFont ? preferences.fontFamily : "custom"}
+                  onValueChange={(v) => {
+                    if (v !== "custom") {
+                      setCustomFontDraft("");
+                      void window.raftLocal.setPreferences({ fontFamily: v });
+                    }
+                  }}
+                >
+                  <SegmentedControlItem value="system" data-testid="font-system">
+                    <SegmentedControlLabel>
+                      {t("系统默认", "System")}
+                    </SegmentedControlLabel>
+                  </SegmentedControlItem>
+                  <SegmentedControlItem value="modern" data-testid="font-modern">
+                    <SegmentedControlLabel>
+                      {t("现代无衬线", "Modern")}
+                    </SegmentedControlLabel>
+                  </SegmentedControlItem>
+                  <SegmentedControlItem value="serif" data-testid="font-serif">
+                    <SegmentedControlLabel>
+                      {t("人文衬线", "Serif")}
+                    </SegmentedControlLabel>
+                  </SegmentedControlItem>
+                  <SegmentedControlItem value="mono" data-testid="font-mono">
+                    <SegmentedControlLabel>
+                      {t("全等宽", "Monospace")}
+                    </SegmentedControlLabel>
+                  </SegmentedControlItem>
+                  {!isPresetFont ? (
+                    <SegmentedControlItem value="custom">
+                      <SegmentedControlLabel>
+                        {preferences.fontFamily}
+                      </SegmentedControlLabel>
+                    </SegmentedControlItem>
+                  ) : null}
+                </SegmentedControl>
+              </div>
+
+              <Field className="max-w-xs">
+                <FieldLabel>
+                  {t("自定义本机字体（可选）", "Custom installed font (optional)")}
+                </FieldLabel>
+                <Input
+                  value={customFontDraft}
+                  placeholder="LXGW WenKai / Berkeley Mono"
+                  onChange={(e) => setCustomFontDraft(e.target.value)}
+                  onBlur={() => {
+                    const trimmed = customFontDraft.trim();
+                    void window.raftLocal.setPreferences({
+                      fontFamily: trimmed || "system",
+                    });
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.currentTarget.blur();
+                    }
+                  }}
+                />
+              </Field>
+
+              <div className="space-y-2">
+                <TextMono size="meta" variant="note">
+                  {t(
+                    `字号大小 (${String(preferences.fontSize)}px)`,
+                    `Font size (${String(preferences.fontSize)}px)`,
+                  )}
+                </TextMono>
+                <SegmentedControl
+                  value={String(preferences.fontSize)}
+                  onValueChange={(v) => {
+                    const next = Number(v);
+                    if (Number.isFinite(next)) {
+                      void window.raftLocal.setPreferences({ fontSize: next });
+                    }
+                  }}
+                >
+                  {Array.from(new Set([12, 13, 14, 15, 16, 18, preferences.fontSize]))
+                    .sort((a, b) => a - b)
+                    .map((sz) => (
+                      <SegmentedControlItem
+                        key={sz}
+                        value={String(sz)}
+                        data-testid={`fontsize-${String(sz)}`}
+                      >
+                        <SegmentedControlLabel>{`${String(sz)}px`}</SegmentedControlLabel>
+                      </SegmentedControlItem>
+                    ))}
+                </SegmentedControl>
+              </div>
             </CardContent>
           </Card>
 

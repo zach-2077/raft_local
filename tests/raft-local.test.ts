@@ -830,6 +830,8 @@ describe("RaftLocal core storage, wake router, and CLI bridge", () => {
       userName: "",
       userAvatarSeed: null,
       userAvatarImageUrl: null,
+      fontFamily: "system",
+      fontSize: 14,
     });
     savePreferences(prefsPath, {
       desktopNotifications: false,
@@ -838,6 +840,8 @@ describe("RaftLocal core storage, wake router, and CLI bridge", () => {
       userName: "",
       userAvatarSeed: null,
       userAvatarImageUrl: null,
+      fontFamily: "modern",
+      fontSize: 16,
     });
     expect(loadPreferences(prefsPath)).toEqual({
       desktopNotifications: false,
@@ -846,6 +850,8 @@ describe("RaftLocal core storage, wake router, and CLI bridge", () => {
       userName: "",
       userAvatarSeed: null,
       userAvatarImageUrl: null,
+      fontFamily: "modern",
+      fontSize: 16,
     });
   });
 
@@ -1079,7 +1085,7 @@ describe("RaftLocal core storage, wake router, and CLI bridge", () => {
     expect(combined.contextWindow).toBe(1048576);
     expect(combined.contextPercent).toBe(3);
 
-    // User profile & avatar preferences round-trip
+    // User profile, avatar & typography preferences round-trip
     const prefsPath = join(dir, "preferences.json");
     savePreferences(prefsPath, {
       desktopNotifications: true,
@@ -1088,10 +1094,14 @@ describe("RaftLocal core storage, wake router, and CLI bridge", () => {
       userName: "Zach",
       userAvatarSeed: "zach-pixel-42",
       userAvatarImageUrl: null,
+      fontFamily: "serif",
+      fontSize: 16,
     });
     const loadedPrefs = loadPreferences(prefsPath);
     expect(loadedPrefs.userName).toBe("Zach");
     expect(loadedPrefs.userAvatarSeed).toBe("zach-pixel-42");
     expect(loadedPrefs.userAvatarImageUrl).toBeNull();
+    expect(loadedPrefs.fontFamily).toBe("serif");
+    expect(loadedPrefs.fontSize).toBe(16);
   });
 });
