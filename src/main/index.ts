@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { app, BrowserWindow, protocol } from "electron";
+import { app, BrowserWindow, nativeImage, protocol } from "electron";
 import { OarAgentHost } from "./agents/host";
 import { ProcManager } from "./agents/proc-manager";
 import { WakeRouter } from "./agents/wake-router";
@@ -173,6 +173,20 @@ async function bootstrap(): Promise<void> {
   notifyFn = notifyBackgroundEvent;
 
   await app.whenReady();
+
+  if (process.platform === "darwin" && !app.isPackaged && app.dock) {
+    const devIconPath = resolve("build/icon.png");
+    if (existsSync(devIconPath)) {
+      try {
+        const img = nativeImage.createFromPath(devIconPath);
+        if (!img.isEmpty()) {
+          app.dock.setIcon(img);
+        }
+      } catch {
+        // Ignore dock icon error in headless environments
+      }
+    }
+  }
 
   protocol.handle("raftlocal-media", (request) => {
     try {

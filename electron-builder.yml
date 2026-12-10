@@ -11,6 +11,7 @@ extraResources:
   - from: out/cli
     to: cli
 mac:
+  icon: build/icon.icns
   category: public.app-category.developer-tools
   target:
     - dir

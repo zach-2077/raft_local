@@ -19,8 +19,6 @@ import {
   AppRailItemLabel,
   AppRailNav,
   AppRailRoot,
-  Avatar,
-  AvatarFallback,
   Badge,
   Button,
   ScrollArea,
@@ -52,6 +50,7 @@ import {
   WebTopBarStart,
 } from "@botiverse/raft-ui/wip";
 import { ActorAvatar } from "./ActorAvatar";
+import { RaftLocalIcon } from "./RaftLocalIcon";
 import { useI18n } from "../i18n";
 import { useWorkspaceStore, type RailDestination } from "../store/workspace";
 
@@ -76,9 +75,7 @@ export function WorkspaceTopBar() {
           onClick={() => setDestination("chat")}
           title={t("RaftLocal 本地工作区", "RaftLocal Workspace")}
         >
-          <Avatar type="server" size="2xs">
-            <AvatarFallback>RL</AvatarFallback>
-          </Avatar>
+          <RaftLocalIcon className="size-5 shrink-0" />
           <WorkspaceButtonName>RaftLocal</WorkspaceButtonName>
         </WorkspaceButton>
       </WebTopBarStart>
