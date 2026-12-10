@@ -91,6 +91,13 @@ export interface MessageAttachmentItem {
   isImage: boolean;
 }
 
+export interface ThreadReplyPreview {
+  id: string;
+  authorId: ActorId;
+  preview: string;
+  createdAt: number;
+}
+
 export interface ChatMessage {
   seq: number;
   id: string;
@@ -105,6 +112,7 @@ export interface ChatMessage {
   replyCount: number;
   replyAuthorIds: ActorId[];
   lastReplyAt: number | null;
+  recentReplies: ThreadReplyPreview[];
   linkedTasks: TaskBadgeSummary[];
   editedAt: number | null;
   createdAt: number;
@@ -264,8 +272,12 @@ export interface LiveAgentStream {
   updatedAt: number;
 }
 
+export type UiLanguage = "zh" | "en";
+
 export interface WorkspacePreferences {
   desktopNotifications: boolean;
+  language: UiLanguage;
+  replyInThread: boolean;
 }
 
 export interface AgentInspectInfo {

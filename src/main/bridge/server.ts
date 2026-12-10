@@ -1,7 +1,14 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import type { ArtifactKind, ChatMessage, TaskItem, TaskStatus, ArtifactItem } from "@shared/models";
+import type {
+  ArtifactItem,
+  ArtifactKind,
+  ChatMessage,
+  TaskItem,
+  TaskStatus,
+  UiLanguage,
+} from "@shared/models";
 import type { ProcManager } from "../agents/proc-manager";
 import type { WakeRouter } from "../agents/wake-router";
 import type { WorkspaceStore } from "../db/store";
@@ -13,7 +20,9 @@ export interface LoopbackBridgeCallbacks {
   onSnapshotChanged?(): void;
   onAgentNotification?(payload: {
     title: string;
+    titleEn?: string;
     body: string;
+    bodyEn?: string;
     channelId: string;
     threadRootId?: string | null;
     artifactId?: string | null;
@@ -25,6 +34,7 @@ export class LoopbackBridge {
   readonly #wakeRouter: WakeRouter;
   readonly #procManager: ProcManager;
   readonly #callbacks: LoopbackBridgeCallbacks;
+  readonly #getLanguage: () => UiLanguage;
   readonly #token: string;
   #server: Server | null = null;
   #url = "";
@@ -34,12 +44,14 @@ export class LoopbackBridge {
     wakeRouter: WakeRouter;
     procManager: ProcManager;
     callbacks: LoopbackBridgeCallbacks;
+    getLanguage?: () => UiLanguage;
     token?: string;
   }) {
     this.#store = params.store;
     this.#wakeRouter = params.wakeRouter;
     this.#procManager = params.procManager;
     this.#callbacks = params.callbacks;
+    this.#getLanguage = params.getLanguage ?? (() => "zh");
     this.#token = params.token ?? randomBytes(32).toString("hex");
   }
 
@@ -195,7 +207,12 @@ export class LoopbackBridge {
           this.#send(res, 400, { ok: false, error: "Message body cannot be empty" });
           return;
         }
-        const { channel, threadRootId } = this.#store.resolveTarget(target);
+        const { channel, threadRootId: parsedThreadRootId } =
+          this.#store.resolveTarget(target);
+        const turnCtx = this.#wakeRouter.getTurnThreadContext(turnIdHeader);
+        const threadRootId =
+          parsedThreadRootId ??
+          (turnCtx && turnCtx.channelId === channel.id ? turnCtx.threadRootId : null);
         const msg = this.#store.appendMessage({
           channelId: channel.id,
           authorId: actorId,
@@ -210,6 +227,7 @@ export class LoopbackBridge {
           const label = ag ? `@${ag.handle}` : actorId;
           this.#callbacks.onAgentNotification?.({
             title: `${label} 在 ${channel.kind === "dm" ? "私信" : `#${channel.slug}`} 发送了消息`,
+            titleEn: `${label} posted in ${channel.kind === "dm" ? "direct message" : `#${channel.slug}`}`,
             body: msg.bodyMd.slice(0, 140),
             channelId: channel.id,
             threadRootId,
@@ -334,6 +352,7 @@ export class LoopbackBridge {
           const label = ag ? `@${ag.handle}` : actorId;
           this.#callbacks.onAgentNotification?.({
             title: `${label} 在任务 ${task.ref} 中回复`,
+            titleEn: `${label} replied on task ${task.ref}`,
             body: msg.bodyMd.slice(0, 140),
             channelId: task.channelId,
           });
@@ -346,7 +365,12 @@ export class LoopbackBridge {
       if (req.method === "POST" && pathname === "/api/artifact/publish") {
         const body = await this.#readJson(req);
         const target = String(body["target"] ?? "#general");
-        const { channel, threadRootId } = this.#store.resolveTarget(target);
+        const { channel, threadRootId: parsedThreadRootId } =
+          this.#store.resolveTarget(target);
+        const turnCtx = this.#wakeRouter.getTurnThreadContext(turnIdHeader);
+        const threadRootId =
+          parsedThreadRootId ??
+          (turnCtx && turnCtx.channelId === channel.id ? turnCtx.threadRootId : null);
         const title = String(body["title"] ?? "").trim() || "Untitled Artifact";
         const kind: ArtifactKind = body["kind"] === "html" ? "html" : "markdown";
         const contentText = String(body["contentText"] ?? "");
@@ -363,13 +387,18 @@ export class LoopbackBridge {
           authorId: actorId,
         });
 
+        const isEn = this.#getLanguage() === "en";
         const msg = this.#store.appendMessage({
           channelId: channel.id,
           threadRootId,
           authorId: actorId,
-          bodyMd: note
-            ? `发布了产物 **${detail.title}** (v${String(detail.currentVersion)})：${note}`
-            : `发布了产物 **${detail.title}** (v${String(detail.currentVersion)})`,
+          bodyMd: isEn
+            ? note
+              ? `Published artifact **${detail.title}** (v${String(detail.currentVersion)}): ${note}`
+              : `Published artifact **${detail.title}** (v${String(detail.currentVersion)})`
+            : note
+              ? `发布了产物 **${detail.title}** (v${String(detail.currentVersion)})：${note}`
+              : `发布了产物 **${detail.title}** (v${String(detail.currentVersion)})`,
           actionCard: {
             kind: "artifact_published",
             artifactId: detail.id,
@@ -388,7 +417,9 @@ export class LoopbackBridge {
           const label = ag ? `@${ag.handle}` : actorId;
           this.#callbacks.onAgentNotification?.({
             title: `${label} 发布了产物 ${detail.title} (v${String(detail.currentVersion)})`,
+            titleEn: `${label} published artifact ${detail.title} (v${String(detail.currentVersion)})`,
             body: note ?? `频道 #${channel.slug}`,
+            bodyEn: note ?? `Channel #${channel.slug}`,
             channelId: channel.id,
             artifactId: detail.id,
           });

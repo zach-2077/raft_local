@@ -33,6 +33,8 @@ export const PUSH_CHANNEL = "raftlocal:push";
 
 const DEFAULT_PREFERENCES: WorkspacePreferences = {
   desktopNotifications: true,
+  language: "zh",
+  replyInThread: true,
 };
 
 export function loadPreferences(preferencesPath: string): WorkspacePreferences {
@@ -44,6 +46,11 @@ export function loadPreferences(preferencesPath: string): WorkspacePreferences {
         typeof parsed.desktopNotifications === "boolean"
           ? parsed.desktopNotifications
           : DEFAULT_PREFERENCES.desktopNotifications,
+      language: parsed.language === "en" ? "en" : "zh",
+      replyInThread:
+        typeof parsed.replyInThread === "boolean"
+          ? parsed.replyInThread
+          : DEFAULT_PREFERENCES.replyInThread,
     };
   } catch {
     return { ...DEFAULT_PREFERENCES };
@@ -85,10 +92,13 @@ export function registerIpcHandlers(deps: {
   wakeRouter: WakeRouter;
   procManager: ProcManager;
 }): {
+  getPreferences: () => WorkspacePreferences;
   broadcastSnapshot: () => Promise<void>;
   notifyBackgroundEvent: (payload: {
     title: string;
+    titleEn?: string;
     body: string;
+    bodyEn?: string;
     channelId: string;
     threadRootId?: string | null;
     artifactId?: string | null;
@@ -125,7 +135,9 @@ export function registerIpcHandlers(deps: {
 
   const notifyBackgroundEvent = (payload: {
     title: string;
+    titleEn?: string;
     body: string;
+    bodyEn?: string;
     channelId: string;
     threadRootId?: string | null;
     artifactId?: string | null;
@@ -137,10 +149,11 @@ export function registerIpcHandlers(deps: {
     const anyFocused = wins.some((w) => w.isVisible() && !w.isMinimized() && w.isFocused());
     if (anyFocused) return;
 
+    const isEn = preferences.language === "en";
     try {
       const n = new Notification({
-        title: payload.title,
-        body: payload.body,
+        title: isEn && payload.titleEn ? payload.titleEn : payload.title,
+        body: isEn && payload.bodyEn ? payload.bodyEn : payload.body,
       });
       n.on("click", () => {
         const win = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed());
@@ -402,17 +415,23 @@ export function registerIpcHandlers(deps: {
     });
 
     if (input.createTask) {
+      const channel = deps.store.getChannel(input.channelId);
       const firstMention = msg.mentions.find((m) => m !== "me");
+      const mentionedAgent = firstMention ? deps.store.getAgent(firstMention) : null;
+      const validAssigneeId =
+        mentionedAgent && channel?.memberIds.includes(mentionedAgent.id)
+          ? mentionedAgent.id
+          : null;
       const fallbackTitle =
         input.bodyMd.split("\n")[0]?.slice(0, 120) ||
         input.attachments?.[0]?.fileName ||
-        "New Task";
+        (preferences.language === "en" ? "New Task" : "新任务");
       const task = deps.store.createTask({
         channelId: input.channelId,
         title: fallbackTitle,
         description: input.bodyMd,
         sourceMessageId: msg.id,
-        assigneeId: firstMention ?? null,
+        assigneeId: validAssigneeId,
         creatorId: "me",
       });
       broadcastPushEvent({ type: "task_updated", task });
@@ -495,12 +514,17 @@ export function registerIpcHandlers(deps: {
 
   ipcMain.handle("raftlocal:publishArtifact", async (_ev, input: PublishArtifactInput) => {
     const detail = deps.store.publishArtifact({ ...input, authorId: "me" });
+    const isEn = preferences.language === "en";
     const msg = deps.store.appendMessage({
       channelId: input.channelId,
       authorId: "me",
-      bodyMd: input.note
-        ? `发布了产物 **${detail.title}** (v${String(detail.currentVersion)})：${input.note}`
-        : `发布了产物 **${detail.title}** (v${String(detail.currentVersion)})`,
+      bodyMd: isEn
+        ? input.note
+          ? `Published artifact **${detail.title}** (v${String(detail.currentVersion)}): ${input.note}`
+          : `Published artifact **${detail.title}** (v${String(detail.currentVersion)})`
+        : input.note
+          ? `发布了产物 **${detail.title}** (v${String(detail.currentVersion)})：${input.note}`
+          : `发布了产物 **${detail.title}** (v${String(detail.currentVersion)})`,
       actionCard: {
         kind: "artifact_published",
         artifactId: detail.id,
@@ -559,12 +583,20 @@ export function registerIpcHandlers(deps: {
     async (_ev, patch: Partial<WorkspacePreferences>) => {
       preferences = savePreferences(deps.preferencesPath, {
         ...preferences,
-        ...patch,
+        ...(typeof patch.desktopNotifications === "boolean"
+          ? { desktopNotifications: patch.desktopNotifications }
+          : {}),
+        ...(patch.language === "en" || patch.language === "zh"
+          ? { language: patch.language }
+          : {}),
+        ...(typeof patch.replyInThread === "boolean"
+          ? { replyInThread: patch.replyInThread }
+          : {}),
       });
       await broadcastSnapshot();
       return preferences;
     },
   );
 
-  return { broadcastSnapshot, notifyBackgroundEvent };
+  return { getPreferences: () => preferences, broadcastSnapshot, notifyBackgroundEvent };
 }

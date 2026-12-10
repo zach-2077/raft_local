@@ -81,11 +81,15 @@ async function bootstrap(): Promise<void> {
     },
   });
 
+  let getLanguageFn: () => "zh" | "en" = () => "zh";
+  let getReplyInThreadFn: () => boolean = () => true;
   let broadcastSnapshotFn: (() => Promise<void>) | null = null;
   let notifyFn:
     | ((payload: {
         title: string;
+        titleEn?: string;
         body: string;
+        bodyEn?: string;
         channelId: string;
         threadRootId?: string | null;
         artifactId?: string | null;
@@ -95,6 +99,8 @@ async function bootstrap(): Promise<void> {
   const wakeRouter = new WakeRouter({
     store,
     runner: host,
+    getLanguage: () => getLanguageFn(),
+    getReplyInThread: () => getReplyInThreadFn(),
     callbacks: {
       onMessageAdded: (message) => {
         broadcastPushEvent({ type: "message_added", message });
@@ -120,6 +126,7 @@ async function bootstrap(): Promise<void> {
     store,
     wakeRouter,
     procManager,
+    getLanguage: () => getLanguageFn(),
     callbacks: {
       onMessageAdded: (message) => {
         broadcastPushEvent({ type: "message_added", message });
@@ -151,7 +158,7 @@ async function bootstrap(): Promise<void> {
     cliBinPath,
   });
 
-  const { broadcastSnapshot, notifyBackgroundEvent } = registerIpcHandlers({
+  const { getPreferences, broadcastSnapshot, notifyBackgroundEvent } = registerIpcHandlers({
     dataDir: paths.rootDir,
     preferencesPath: paths.preferencesPath,
     store,
@@ -160,6 +167,8 @@ async function bootstrap(): Promise<void> {
     wakeRouter,
     procManager,
   });
+  getLanguageFn = () => getPreferences().language;
+  getReplyInThreadFn = () => getPreferences().replyInThread;
   broadcastSnapshotFn = broadcastSnapshot;
   notifyFn = notifyBackgroundEvent;
 

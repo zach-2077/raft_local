@@ -846,21 +846,6 @@ export class WorkspaceStore {
         )
         .run(channel.id, params.authorId);
 
-      // Also auto-add any mentioned valid agents to this channel
-      for (const handle of allMentions) {
-        if (handle === "me") continue;
-        const mentionedAgent = this.getAgent(handle);
-        if (mentionedAgent) {
-          const prevMax = this.#maxChannelSeq(channel.id);
-          this.#db
-            .prepare(
-              `INSERT OR IGNORE INTO channel_members (channel_id, actor_id, last_seen_seq, muted)
-               VALUES (?, ?, ?, 0)`,
-            )
-            .run(channel.id, mentionedAgent.id, Math.max(0, prevMax));
-        }
-      }
-
       const res = this.#db
         .prepare(
           `INSERT INTO messages (
@@ -1063,12 +1048,23 @@ export class WorkspaceStore {
 
     const replyRows = this.#db
       .prepare(
-        "SELECT author_id, created_at FROM messages WHERE thread_root_id = ? ORDER BY seq ASC",
+        "SELECT id, author_id, body_md, created_at FROM messages WHERE thread_root_id = ? ORDER BY seq ASC",
       )
-      .all(id) as { author_id: string; created_at: number }[];
+      .all(id) as {
+      id: string;
+      author_id: string;
+      body_md: string;
+      created_at: number;
+    }[];
     const replyAuthors = [...new Set(replyRows.map((r) => r.author_id))];
     const lastReplyAt =
       replyRows.length > 0 ? Number(replyRows[replyRows.length - 1]!.created_at) : null;
+    const recentReplies = replyRows.slice(-2).map((r) => ({
+      id: String(r.id),
+      authorId: String(r.author_id),
+      preview: String(r.body_md).replace(/\s+/g, " ").trim().slice(0, 140),
+      createdAt: Number(r.created_at),
+    }));
 
     const taskRows = this.#db
       .prepare(
@@ -1102,6 +1098,7 @@ export class WorkspaceStore {
       replyCount: replyRows.length,
       replyAuthorIds: replyAuthors,
       lastReplyAt,
+      recentReplies,
       linkedTasks,
       editedAt: row["edited_at"] != null ? Number(row["edited_at"]) : null,
       createdAt: Number(row["created_at"]),
@@ -1115,9 +1112,11 @@ export class WorkspaceStore {
     if (!channel) throw new Error(`Unknown channel: ${input.channelId}`);
 
     let assigneeId: string | null = input.assigneeId ?? null;
-    if (assigneeId && assigneeId !== "me" && !assigneeId.startsWith("ag_")) {
-      const ag = this.getAgent(assigneeId);
-      assigneeId = ag ? ag.id : null;
+    if (assigneeId && assigneeId !== "me") {
+      const ag = assigneeId.startsWith("ag_")
+        ? this.getAgent(assigneeId)
+        : this.getAgent(assigneeId);
+      assigneeId = ag && channel.memberIds.includes(ag.id) ? ag.id : null;
     }
 
     const id = `tsk_${randomUUID().slice(0, 12)}`;
@@ -1154,12 +1153,13 @@ export class WorkspaceStore {
   updateTask(input: UpdateTaskInput): TaskItem {
     const current = this.getTask(input.taskId);
     if (!current) throw new Error(`Unknown task: ${input.taskId}`);
+    const channel = this.getChannel(current.channelId);
 
     let nextAssignee =
       input.assigneeId !== undefined ? input.assigneeId : current.assigneeId;
-    if (nextAssignee && nextAssignee !== "me" && !nextAssignee.startsWith("ag_")) {
+    if (nextAssignee && nextAssignee !== "me") {
       const ag = this.getAgent(nextAssignee);
-      nextAssignee = ag ? ag.id : null;
+      nextAssignee = ag && channel?.memberIds.includes(ag.id) ? ag.id : null;
     }
 
     this.#db

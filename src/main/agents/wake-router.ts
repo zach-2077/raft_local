@@ -6,6 +6,7 @@ import type {
   LiveAgentStream,
   LoopBreakerCard,
   TaskItem,
+  UiLanguage,
 } from "@shared/models";
 import type { WorkspaceStore } from "../db/store";
 import type { AgentTurnRunner } from "./host";
@@ -19,7 +20,9 @@ export interface WakeRouterCallbacks {
   onLiveStreamsChanged?(liveStreams: LiveAgentStream[]): void;
   onAgentNotification?(payload: {
     title: string;
+    titleEn?: string;
     body: string;
+    bodyEn?: string;
     channelId: string;
     threadRootId?: string | null;
     artifactId?: string | null;
@@ -39,6 +42,8 @@ export class WakeRouter {
   readonly #store: WorkspaceStore;
   readonly #runner: AgentTurnRunner;
   readonly #callbacks: WakeRouterCallbacks;
+  readonly #getLanguage: () => UiLanguage;
+  readonly #getReplyInThread: () => boolean;
   readonly #agentQueues = new Map<string, Promise<void>>();
   readonly #workingByChannel = new Map<string, Set<string>>();
   readonly #liveStreams = new Map<string, LiveAgentStream>();
@@ -54,10 +59,14 @@ export class WakeRouter {
     store: WorkspaceStore;
     runner: AgentTurnRunner;
     callbacks: WakeRouterCallbacks;
+    getLanguage?: () => UiLanguage;
+    getReplyInThread?: () => boolean;
   }) {
     this.#store = params.store;
     this.#runner = params.runner;
     this.#callbacks = params.callbacks;
+    this.#getLanguage = params.getLanguage ?? (() => "zh");
+    this.#getReplyInThread = params.getReplyInThread ?? (() => true);
   }
 
   configureBridge(params: {
@@ -86,6 +95,21 @@ export class WakeRouter {
 
   getLiveStreams(): LiveAgentStream[] {
     return [...this.#liveStreams.values()];
+  }
+
+  getTurnThreadContext(turnId: string | null | undefined): {
+    channelId: string;
+    threadRootId: string | null;
+    taskId: string | null;
+  } | null {
+    if (!turnId) return null;
+    const stream = this.#liveStreams.get(turnId);
+    if (!stream) return null;
+    return {
+      channelId: stream.channelId,
+      threadRootId: stream.threadRootId,
+      taskId: stream.taskId,
+    };
   }
 
   #scheduleLiveStreamsEmit(): void {
@@ -125,8 +149,9 @@ export class WakeRouter {
       this.#store.resetConsecutiveAgentTurns(channel.id);
     }
 
-    // Determine target agents to wake
+    // Determine target agents to wake (strictly restricted to members of this channel)
     const targetAgents = new Map<string, WakeJob["reason"]>();
+    const memberSet = new Set(channel.memberIds);
 
     if (channel.kind === "dm" && channel.dmAgentId && message.authorId === "me") {
       const dmAgent = this.#store.getAgent(channel.dmAgentId);
@@ -138,7 +163,12 @@ export class WakeRouter {
     for (const handle of message.mentions) {
       if (handle === "me") continue;
       const agent = this.#store.getAgent(handle);
-      if (agent && !agent.archivedAt && agent.id !== message.authorId) {
+      if (
+        agent &&
+        !agent.archivedAt &&
+        agent.id !== message.authorId &&
+        memberSet.has(agent.id)
+      ) {
         targetAgents.set(agent.id, "mention");
       }
     }
@@ -147,13 +177,19 @@ export class WakeRouter {
       const task = this.#store.getTask(message.taskId);
       if (task?.assigneeId && task.assigneeId !== "me") {
         const assignee = this.#store.getAgent(task.assigneeId);
-        if (assignee && !assignee.archivedAt) {
+        if (assignee && !assignee.archivedAt && memberSet.has(assignee.id)) {
           targetAgents.set(assignee.id, "task_assigned");
         }
       }
     }
 
     if (targetAgents.size === 0) return;
+
+    const effectiveThreadRootId =
+      message.threadRootId ??
+      (channel.kind === "channel" && !message.taskId && this.#getReplyInThread()
+        ? message.id
+        : null);
 
     // Loop-breaker check when an agent tries to wake another agent
     if (message.authorId !== "me") {
@@ -166,15 +202,19 @@ export class WakeRouter {
           kind: "loop_breaker",
           pausedMentions: pausedHandles,
           sourceMessageId: message.id,
-          threadRootId: message.threadRootId,
+          threadRootId: effectiveThreadRootId,
           resolved: null,
         };
+        const pausedList = pausedHandles.map((h) => `@${h}`).join(" ");
+        const isEn = this.#getLanguage() === "en";
         const noticeMsg = this.#store.appendMessage({
           channelId: channel.id,
           authorId: message.authorId,
-          threadRootId: message.threadRootId,
+          threadRootId: effectiveThreadRootId,
           taskId: message.taskId,
-          bodyMd: `Agent 之间已连续自动对话 ${String(MAX_CONSECUTIVE_AGENT_TURNS)} 轮，已自动暂停唤醒 ${pausedHandles.map((h) => `@${h}`).join(" ")}。`,
+          bodyMd: isEn
+            ? `Agents have exchanged ${String(MAX_CONSECUTIVE_AGENT_TURNS)} consecutive automated turns. Paused waking ${pausedList}.`
+            : `Agent 之间已连续自动对话 ${String(MAX_CONSECUTIVE_AGENT_TURNS)} 轮，已自动暂停唤醒 ${pausedList}。`,
           actionCard: card,
         });
         this.#callbacks.onMessageAdded(noticeMsg);
@@ -186,7 +226,7 @@ export class WakeRouter {
       this.#enqueue({
         agentId,
         channelId: channel.id,
-        threadRootId: message.threadRootId,
+        threadRootId: effectiveThreadRootId,
         taskId: message.taskId,
         artifactId: null,
         reason,
@@ -198,8 +238,11 @@ export class WakeRouter {
     if (!task.assigneeId || task.assigneeId === "me" || task.assigneeId === actorId) {
       return;
     }
+    const channel = this.#store.getChannel(task.channelId);
     const agent = this.#store.getAgent(task.assigneeId);
-    if (!agent || agent.archivedAt) return;
+    if (!agent || agent.archivedAt || !channel || !channel.memberIds.includes(agent.id)) {
+      return;
+    }
 
     if (actorId === "me") {
       this.#store.resetConsecutiveAgentTurns(task.channelId);
@@ -219,8 +262,11 @@ export class WakeRouter {
     if (artifact.createdBy === "me" || artifact.createdBy === commentAuthorId) {
       return;
     }
+    const channel = this.#store.getChannel(artifact.channelId);
     const agent = this.#store.getAgent(artifact.createdBy);
-    if (!agent || agent.archivedAt) return;
+    if (!agent || agent.archivedAt || !channel || !channel.memberIds.includes(agent.id)) {
+      return;
+    }
 
     if (commentAuthorId === "me") {
       this.#store.resetConsecutiveAgentTurns(artifact.channelId);
@@ -249,10 +295,11 @@ export class WakeRouter {
     this.#callbacks.onMessageUpdated(updated);
 
     if (decision === "continue") {
+      const channel = this.#store.getChannel(msg.channelId);
       this.#store.resetConsecutiveAgentTurns(msg.channelId);
       for (const handle of msg.actionCard.pausedMentions) {
         const agent = this.#store.getAgent(handle);
-        if (agent && !agent.archivedAt) {
+        if (agent && !agent.archivedAt && channel?.memberIds.includes(agent.id)) {
           this.#enqueue({
             agentId: agent.id,
             channelId: msg.channelId,
@@ -289,7 +336,14 @@ export class WakeRouter {
   async #executeWake(job: WakeJob): Promise<void> {
     const agent = this.#store.getAgent(job.agentId);
     const channel = this.#store.getChannel(job.channelId);
-    if (!agent || agent.archivedAt || !channel) return;
+    if (
+      !agent ||
+      agent.archivedAt ||
+      !channel ||
+      (channel.kind === "channel" && !channel.memberIds.includes(agent.id))
+    ) {
+      return;
+    }
 
     const turnId = `turn_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
     const bridgeFilePath = this.#runner.writeAgentBridgeFile({
@@ -319,6 +373,7 @@ export class WakeRouter {
       channelSlug: channel.slug,
       channelKind: channel.kind,
       channelDescription: channel.description,
+      channelMemberIds: channel.memberIds,
       threadRootId: job.threadRootId,
       taskId: job.taskId,
       artifactId: job.artifactId,
@@ -391,6 +446,7 @@ export class WakeRouter {
         this.#callbacks.onMessageAdded(posted);
         this.#callbacks.onAgentNotification?.({
           title: `@${agent.handle} 在 ${channel.kind === "dm" ? "私信" : `#${channel.slug}`} 回复了你`,
+          titleEn: `@${agent.handle} replied in ${channel.kind === "dm" ? "direct message" : `#${channel.slug}`}`,
           body: posted.bodyMd.slice(0, 140),
           channelId: channel.id,
           threadRootId: job.threadRootId,
@@ -399,6 +455,7 @@ export class WakeRouter {
       } else if (result.error) {
         this.#callbacks.onAgentNotification?.({
           title: `@${agent.handle} 运行出错`,
+          titleEn: `@${agent.handle} encountered an error`,
           body: result.error.slice(0, 140),
           channelId: channel.id,
           threadRootId: job.threadRootId,
@@ -436,6 +493,7 @@ export class WakeRouter {
     channelSlug: string;
     channelKind: "channel" | "dm";
     channelDescription: string;
+    channelMemberIds: string[];
     threadRootId: string | null;
     taskId: string | null;
     artifactId: string | null;
@@ -446,14 +504,17 @@ export class WakeRouter {
     const cliCmd = `"${this.#cliBinPath}" --bridge "${params.bridgeFilePath}"`;
     const baseTarget =
       params.channelKind === "dm"
-        ? `dm:@${params.agent.handle}`
+        ? params.threadRootId
+          ? `dm:@${params.agent.handle}:${params.threadRootId}`
+          : `dm:@${params.agent.handle}`
         : params.threadRootId
           ? `#${params.channelSlug}:${params.threadRootId}`
           : `#${params.channelSlug}`;
 
+    const memberSet = new Set(params.channelMemberIds);
     const peers = this.#store
       .listAgents()
-      .filter((a) => a.id !== params.agent.id)
+      .filter((a) => a.id !== params.agent.id && memberSet.has(a.id))
       .map((a) => `@${a.handle} (${a.name}${a.description ? `: ${a.description}` : ""})`);
 
     const lines: string[] = [
