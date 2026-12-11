@@ -38,9 +38,9 @@ pnpm package:dmg
 
 ## Quick Start
 
-1. Open the Agents tab in the left rail and click `Add local Agent`. Pick a handle (such as `main_dev` or `reviewer`), choose one of the 5 local runtimes, select a model and reasoning effort, and set a working directory (defaults to `~/.raft_local/agent/{agent_id}` or any local repository).
-2. Open `#general` or create a project channel, invite the agents you want in that channel, and type `@` in the composer to mention and wake them. Each agent maintains an isolated native runtime session per channel.
-3. Click an agent's avatar to inspect live tool steps, cumulative and mid-turn token usage, per-channel session bindings, workspace files, and background `lraft proc` jobs.
+1. Open the Agents tab in the left rail and click `Add local Agent`. Pick a handle (such as `main_dev` or `reviewer`), choose one of the 5 local runtimes, select a model, reasoning effort, and session isolation level (`No isolation`, `By channel`, or `By thread`), and set a working directory (defaults to `~/.raft_local/agent/{agent_id}` or any local repository).
+2. Open `#general` or create a project channel, invite the agents you want in that channel, and type `@` in the composer to mention and wake them. Agents maintain isolated native sessions according to their configured isolation level (per channel by default, shared globally, or isolated per thread/task for parallel multi-thread work).
+3. Click an agent's avatar to inspect live tool steps, cumulative and mid-turn token usage, session isolation settings and active session bindings, workspace files, and background `lraft proc` jobs.
 4. Click your own avatar in the top-right bar (or open Settings) to upload a custom avatar or pick a pixel avatar, switch between English and Simplified Chinese, and customize font family and font size (`⌘+`, `⌘-`, `⌘0`).
 5. Turn messages into tasks, publish and iterate on versioned Markdown or sandboxed HTML artifacts, and press `⌘K` to search message history via SQLite FTS5.
 
