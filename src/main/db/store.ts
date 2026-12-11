@@ -1024,6 +1024,48 @@ export class WorkspaceStore {
 
   // ---- Messages ----
 
+  #insertMessageRowInTx(params: {
+    id: string;
+    channelId: string;
+    authorId: ActorId;
+    bodyMd: string;
+    attachments: MessageAttachmentItem[];
+    threadRootId: string | null;
+    allMentions: string[];
+    actionCard: MessageActionCardData | null;
+    now: number;
+  }): number {
+    this.#db
+      .prepare(
+        `INSERT OR IGNORE INTO channel_members (channel_id, actor_id, last_seen_seq, muted)
+         VALUES (?, ?, 0, 0)`,
+      )
+      .run(params.channelId, params.authorId);
+
+    const res = this.#db
+      .prepare(
+        `INSERT INTO messages (
+          id, channel_id, thread_root_id, task_id, author_id,
+          body_md, mentions_json, attachments_json, action_card_json, created_at
+        ) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        params.id,
+        params.channelId,
+        params.threadRootId,
+        params.authorId,
+        params.bodyMd,
+        JSON.stringify(params.allMentions),
+        JSON.stringify(params.attachments),
+        params.actionCard ? JSON.stringify(params.actionCard) : null,
+        params.now,
+      );
+
+    const insertedSeq = Number(res.lastInsertRowid);
+    this.markChannelSeen(params.channelId, params.authorId, insertedSeq);
+    return insertedSeq;
+  }
+
   appendMessage(params: {
     channelId: string;
     authorId: ActorId;
@@ -1037,6 +1079,12 @@ export class WorkspaceStore {
     const channel = this.getChannel(params.channelId);
     if (!channel) throw new Error(`Unknown channel: ${params.channelId}`);
 
+    let resolvedThreadRootId = params.threadRootId ?? null;
+    if (!resolvedThreadRootId && params.taskId) {
+      const linkedTask = this.getTask(params.taskId);
+      resolvedThreadRootId = linkedTask?.sourceMessageId ?? null;
+    }
+
     const parsedMentions = extractMentions(params.bodyMd);
     const allMentions = [
       ...new Set([
@@ -1049,39 +1097,19 @@ export class WorkspaceStore {
     const id = `msg_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
     const now = Date.now();
 
-    const seq = this.#tx(() => {
-      // Ensure author is a member
-      this.#db
-        .prepare(
-          `INSERT OR IGNORE INTO channel_members (channel_id, actor_id, last_seen_seq, muted)
-           VALUES (?, ?, 0, 0)`,
-        )
-        .run(channel.id, params.authorId);
-
-      const res = this.#db
-        .prepare(
-          `INSERT INTO messages (
-            id, channel_id, thread_root_id, task_id, author_id,
-            body_md, mentions_json, attachments_json, action_card_json, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .run(
-          id,
-          channel.id,
-          params.threadRootId ?? null,
-          params.taskId ?? null,
-          params.authorId,
-          params.bodyMd,
-          JSON.stringify(allMentions),
-          JSON.stringify(attachments),
-          params.actionCard ? JSON.stringify(params.actionCard) : null,
-          now,
-        );
-
-      const insertedSeq = Number(res.lastInsertRowid);
-      this.markChannelSeen(channel.id, params.authorId, insertedSeq);
-      return insertedSeq;
-    });
+    const seq = this.#tx(() =>
+      this.#insertMessageRowInTx({
+        id,
+        channelId: channel.id,
+        authorId: params.authorId,
+        bodyMd: params.bodyMd,
+        attachments,
+        threadRootId: resolvedThreadRootId,
+        allMentions,
+        actionCard: params.actionCard ?? null,
+        now,
+      }),
+    );
 
     return this.getMessageBySeq(seq)!;
   }
@@ -1112,7 +1140,7 @@ export class WorkspaceStore {
     if (!existing) return null;
     this.#tx(() => {
       this.#db
-        .prepare("UPDATE tasks SET source_message_id = NULL WHERE source_message_id = ?")
+        .prepare("DELETE FROM tasks WHERE source_message_id = ?")
         .run(existing.id);
       this.#db
         .prepare("DELETE FROM agent_sessions WHERE thread_root_id = ?")
@@ -1163,28 +1191,25 @@ export class WorkspaceStore {
     const limit = opts?.limit ?? 200;
     const afterSeq = opts?.afterSeq ?? 0;
 
-    if (opts?.taskId) {
-      const rows = this.#db
-        .prepare(
-          `SELECT * FROM messages
-           WHERE channel_id = ? AND task_id = ? AND seq > ?
-           ORDER BY seq ASC LIMIT ?`,
-        )
-        .all(channelId, opts.taskId, afterSeq, limit) as Record<string, unknown>[];
-      return rows.map((r) => this.#mapMessage(r));
-    }
+    const effectiveThreadRootId =
+      opts?.threadRootId ??
+      (opts?.taskId ? (this.getTask(opts.taskId)?.sourceMessageId ?? null) : null);
 
-    if (opts?.threadRootId) {
+    if (effectiveThreadRootId) {
       const rows = this.#db
         .prepare(
           `SELECT * FROM messages
            WHERE channel_id = ? AND (id = ? OR thread_root_id = ?) AND seq > ?
-           ORDER BY seq ASC LIMIT ?`,
+           ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END ASC, seq ASC LIMIT ?`,
         )
-        .all(channelId, opts.threadRootId, opts.threadRootId, afterSeq, limit) as Record<
-        string,
-        unknown
-      >[];
+        .all(
+          channelId,
+          effectiveThreadRootId,
+          effectiveThreadRootId,
+          afterSeq,
+          effectiveThreadRootId,
+          limit,
+        ) as Record<string, unknown>[];
       return rows.map((r) => this.#mapMessage(r));
     }
 
@@ -1206,38 +1231,24 @@ export class WorkspaceStore {
     const seen = this.getActorLastSeenSeq(channelId, actorId);
     const limit = opts?.limit ?? 40;
 
-    if (opts?.taskId) {
-      const rows = this.#db
-        .prepare(
-          `SELECT * FROM messages
-           WHERE channel_id = ? AND task_id = ? AND seq > ?
-           ORDER BY seq ASC LIMIT ?`,
-        )
-        .all(channelId, opts.taskId, seen, limit) as Record<string, unknown>[];
-      if (rows.length > 0) {
-        return rows.map((r) => this.#mapMessage(r));
-      }
-      const recentTaskMsgs = this.#db
-        .prepare(
-          `SELECT * FROM messages
-           WHERE channel_id = ? AND task_id = ?
-           ORDER BY seq DESC LIMIT 10`,
-        )
-        .all(channelId, opts.taskId) as Record<string, unknown>[];
-      return recentTaskMsgs.reverse().map((r) => this.#mapMessage(r));
-    }
+    const effectiveThreadRootId =
+      opts?.threadRootId ??
+      (opts?.taskId ? (this.getTask(opts.taskId)?.sourceMessageId ?? null) : null);
 
-    if (opts?.threadRootId) {
+    if (effectiveThreadRootId) {
       const rows = this.#db
         .prepare(
           `SELECT * FROM messages
            WHERE channel_id = ? AND (id = ? OR thread_root_id = ?)
-           ORDER BY seq DESC LIMIT ?`,
+           ORDER BY CASE WHEN id = ? THEN 1 ELSE 0 END ASC, seq DESC LIMIT ?`,
         )
-        .all(channelId, opts.threadRootId, opts.threadRootId, limit) as Record<
-        string,
-        unknown
-      >[];
+        .all(
+          channelId,
+          effectiveThreadRootId,
+          effectiveThreadRootId,
+          effectiveThreadRootId,
+          limit,
+        ) as Record<string, unknown>[];
       return rows.reverse().map((r) => this.#mapMessage(r));
     }
 
@@ -1405,10 +1416,32 @@ export class WorkspaceStore {
           : [];
     const assigneeIds = this.#resolveTaskAssignees(channel, rawAssignees);
     const primaryAssigneeId = assigneeIds[0] ?? null;
+    const creatorId = input.creatorId ?? "me";
+    const cleanTitle = input.title.trim();
+    const cleanDesc = (input.description ?? "").trim();
 
     const id = `tsk_${randomUUID().slice(0, 12)}`;
     const now = Date.now();
     this.#tx(() => {
+      let rootMessageId: string;
+      if (input.sourceMessageId && input.sourceMessageId.trim()) {
+        rootMessageId = this.#resolveMessageId(channel.id, input.sourceMessageId.trim());
+      } else {
+        rootMessageId = `msg_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
+        const rootBodyMd = cleanDesc ? `**${cleanTitle}**\n\n${cleanDesc}` : `**${cleanTitle}**`;
+        this.#insertMessageRowInTx({
+          id: rootMessageId,
+          channelId: channel.id,
+          authorId: creatorId,
+          bodyMd: rootBodyMd,
+          attachments: [],
+          threadRootId: null,
+          allMentions: extractMentions(rootBodyMd),
+          actionCard: null,
+          now,
+        });
+      }
+
       const numRow = this.#db
         .prepare("SELECT COALESCE(MAX(number), 0) + 1 AS next_num FROM tasks WHERE channel_id = ?")
         .get(channel.id) as { next_num?: number } | undefined;
@@ -1425,10 +1458,10 @@ export class WorkspaceStore {
           id,
           channel.id,
           number,
-          input.sourceMessageId ?? null,
-          input.title.trim(),
-          (input.description ?? "").trim(),
-          input.creatorId ?? "me",
+          rootMessageId,
+          cleanTitle,
+          cleanDesc,
+          creatorId,
           primaryAssigneeId,
           JSON.stringify(assigneeIds),
           now,
@@ -1479,14 +1512,23 @@ export class WorkspaceStore {
     return this.getTask(current.id)!;
   }
 
-  deleteTask(idOrRef: string): void {
+  deleteTask(idOrRef: string): TaskItem | null {
     const current = this.getTask(idOrRef);
-    if (!current) return;
+    if (!current) return null;
     this.#tx(() => {
       this.#db.prepare("DELETE FROM agent_sessions WHERE task_id = ?").run(current.id);
-      this.#db.prepare("DELETE FROM messages WHERE task_id = ?").run(current.id);
       this.#db.prepare("DELETE FROM tasks WHERE id = ?").run(current.id);
     });
+    return current;
+  }
+
+  getTasksForThreadRoot(channelId: string, threadRootId: string): TaskItem[] {
+    const rows = this.#db
+      .prepare(
+        "SELECT * FROM tasks WHERE channel_id = ? AND source_message_id = ? ORDER BY number ASC",
+      )
+      .all(channelId, threadRootId) as Record<string, unknown>[];
+    return rows.map((r) => this.#mapTask(r));
   }
 
   getTask(idOrRef: string): TaskItem | null {
@@ -1525,9 +1567,12 @@ export class WorkspaceStore {
       .prepare("SELECT slug FROM channels WHERE id = ?")
       .get(channelId) as { slug?: string } | undefined;
     const channelSlug = ch?.slug ?? channelId;
-    const replyCnt = this.#db
-      .prepare("SELECT COUNT(*) AS cnt FROM messages WHERE task_id = ?")
-      .get(id) as { cnt?: number } | undefined;
+    const sourceMessageId = String(row["source_message_id"] ?? "");
+    const replyCnt = sourceMessageId
+      ? (this.#db
+          .prepare("SELECT COUNT(*) AS cnt FROM messages WHERE thread_root_id = ?")
+          .get(sourceMessageId) as { cnt?: number } | undefined)
+      : undefined;
 
     const assigneeIds = this.#parseStoredAssignees(
       row["assignees_json"],
@@ -1540,8 +1585,7 @@ export class WorkspaceStore {
       channelSlug,
       number,
       ref: `#${channelSlug}:#${String(number)}`,
-      sourceMessageId:
-        row["source_message_id"] != null ? String(row["source_message_id"]) : null,
+      sourceMessageId,
       title: String(row["title"]),
       description: String(row["description"] ?? ""),
       status: String(row["status"]) as TaskStatus,

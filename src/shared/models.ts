@@ -184,7 +184,7 @@ export interface TaskItem {
   channelSlug: string;
   number: number;
   ref: string;
-  sourceMessageId: string | null;
+  sourceMessageId: string;
   title: string;
   description: string;
   status: TaskStatus;

@@ -15,6 +15,7 @@ import type { WorkspaceStore } from "../db/store";
 
 export interface LoopbackBridgeCallbacks {
   onMessageAdded(message: ChatMessage): void;
+  onMessageUpdated?(message: ChatMessage): void;
   onTaskUpdated(task: TaskItem): void;
   onArtifactUpdated(artifact: ArtifactItem): void;
   onSnapshotChanged?(): void;
@@ -262,7 +263,10 @@ export class LoopbackBridge {
           this.#send(res, 404, { ok: false, error: `Task not found: ${ref}` });
           return;
         }
-        const messages = this.#store.listMessages(task.channelId, { taskId: task.id, limit: 50 });
+        const messages = this.#store.listMessages(task.channelId, {
+          threadRootId: task.sourceMessageId,
+          limit: 50,
+        });
         this.#send(res, 200, { ok: true, task, messages });
         return;
       }
@@ -276,6 +280,7 @@ export class LoopbackBridge {
           this.#send(res, 400, { ok: false, error: "Task title is required" });
           return;
         }
+        const hadSourceMessage = Boolean(body["messageId"]);
         const rawAssignees = Array.isArray(body["assignees"])
           ? (body["assignees"] as unknown[]).map(String)
           : body["assignee"]
@@ -289,6 +294,14 @@ export class LoopbackBridge {
           assigneeIds: rawAssignees,
           creatorId: actorId,
         });
+        const rootMsg = this.#store.getMessage(task.sourceMessageId);
+        if (rootMsg) {
+          if (hadSourceMessage) {
+            this.#callbacks.onMessageUpdated?.(rootMsg);
+          } else {
+            this.#callbacks.onMessageAdded(rootMsg);
+          }
+        }
         this.#callbacks.onTaskUpdated(task);
         this.#wakeRouter.handleTaskAssigned(task, actorId);
         this.#send(res, 200, { ok: true, task });
@@ -319,6 +332,10 @@ export class LoopbackBridge {
           ...(hasAssigneePatch ? { assigneeIds: rawAssignees } : {}),
         });
         this.#callbacks.onTaskUpdated(task);
+        const rootMsg = this.#store.getMessage(task.sourceMessageId);
+        if (rootMsg) {
+          this.#callbacks.onMessageUpdated?.(rootMsg);
+        }
         const newlyAdded = task.assigneeIds.filter((id) => !prevSet.has(id));
         if (newlyAdded.length > 0) {
           this.#wakeRouter.handleTaskAssigned(task, actorId, newlyAdded);
@@ -330,14 +347,17 @@ export class LoopbackBridge {
       if (req.method === "POST" && pathname === "/api/task/delete") {
         const body = await this.#readJson(req);
         const ref = String(body["ref"] ?? "");
-        const existing = this.#store.getTask(ref);
-        if (!existing) {
+        const deleted = this.#store.deleteTask(ref);
+        if (!deleted) {
           this.#send(res, 404, { ok: false, error: `Task not found: ${ref}` });
           return;
         }
-        this.#store.deleteTask(existing.id);
+        const rootMsg = this.#store.getMessage(deleted.sourceMessageId);
+        if (rootMsg) {
+          this.#callbacks.onMessageUpdated?.(rootMsg);
+        }
         this.#callbacks.onSnapshotChanged?.();
-        this.#send(res, 200, { ok: true, deletedRef: existing.ref });
+        this.#send(res, 200, { ok: true, deletedRef: deleted.ref });
         return;
       }
 
@@ -352,12 +372,16 @@ export class LoopbackBridge {
         }
         const msg = this.#store.appendMessage({
           channelId: task.channelId,
-          taskId: task.id,
+          threadRootId: task.sourceMessageId,
           authorId: actorId,
           bodyMd,
         });
         this.#wakeRouter.markTurnRepliedViaCli(turnIdHeader);
         this.#callbacks.onMessageAdded(msg);
+        const refreshedTask = this.#store.getTask(task.id);
+        if (refreshedTask) {
+          this.#callbacks.onTaskUpdated(refreshedTask);
+        }
         if (actorId !== "me") {
           const ag = this.#store.getAgent(actorId);
           const label = ag ? `@${ag.handle}` : actorId;
@@ -366,6 +390,7 @@ export class LoopbackBridge {
             titleEn: `${label} replied on task ${task.ref}`,
             body: msg.bodyMd.slice(0, 140),
             channelId: task.channelId,
+            threadRootId: task.sourceMessageId,
           });
         }
         this.#wakeRouter.handleMessagePosted(msg);

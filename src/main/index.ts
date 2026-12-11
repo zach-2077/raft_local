@@ -132,6 +132,10 @@ async function bootstrap(): Promise<void> {
         broadcastPushEvent({ type: "message_added", message });
         void broadcastSnapshotFn?.();
       },
+      onMessageUpdated: (message) => {
+        broadcastPushEvent({ type: "message_updated", message });
+        void broadcastSnapshotFn?.();
+      },
       onTaskUpdated: (task) => {
         broadcastPushEvent({ type: "task_updated", task });
         void broadcastSnapshotFn?.();

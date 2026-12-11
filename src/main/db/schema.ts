@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 7;
 
 export function applyMigrations(db: DatabaseSync): void {
   db.exec(`
@@ -294,8 +294,108 @@ export function applyMigrations(db: DatabaseSync): void {
         UPDATE tasks
         SET assignees_json = json_array(assignee_id)
         WHERE assignee_id IS NOT NULL AND trim(assignee_id) != '';
-        PRAGMA user_version = ${SCHEMA_VERSION};
+        PRAGMA user_version = 6;
       `);
+      db.exec("COMMIT");
+      currentVersion = 6;
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  if (currentVersion === 6) {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const orphanTasks = db
+        .prepare(
+          `SELECT id, channel_id, title, description, creator_id, created_at
+           FROM tasks
+           WHERE source_message_id IS NULL
+              OR NOT EXISTS (SELECT 1 FROM messages m WHERE m.id = tasks.source_message_id)`,
+        )
+        .all() as Array<{
+        id: string;
+        channel_id: string;
+        title: string;
+        description: string;
+        creator_id: string;
+        created_at: number;
+      }>;
+
+      const insertRootMsg = db.prepare(
+        `INSERT INTO messages (
+          id, channel_id, thread_root_id, task_id, author_id,
+          body_md, mentions_json, attachments_json, action_card_json, created_at
+        ) VALUES (?, ?, NULL, NULL, ?, ?, '[]', '[]', NULL, ?)`,
+      );
+      const setTaskSourceMsg = db.prepare(
+        "UPDATE tasks SET source_message_id = ? WHERE id = ?",
+      );
+
+      for (const t of orphanTasks) {
+        const rootMsgId = `msg_task_${t.id.replace(/^tsk_/, "")}`;
+        const desc = (t.description ?? "").trim();
+        const bodyMd = desc ? `**${t.title}**\n\n${desc}` : `**${t.title}**`;
+        insertRootMsg.run(rootMsgId, t.channel_id, t.creator_id, bodyMd, t.created_at);
+        setTaskSourceMsg.run(rootMsgId, t.id);
+      }
+
+      db.exec(`
+        UPDATE messages
+        SET
+          thread_root_id = (SELECT t.source_message_id FROM tasks t WHERE t.id = messages.task_id),
+          task_id = NULL
+        WHERE task_id IS NOT NULL
+          AND EXISTS (
+            SELECT 1 FROM tasks t
+            WHERE t.id = messages.task_id AND t.source_message_id IS NOT NULL
+          );
+
+        DELETE FROM messages WHERE task_id IS NOT NULL;
+      `);
+
+      const legacyTaskSessions = db
+        .prepare(
+          `SELECT s.agent_id, s.scope_key, s.channel_id, s.task_id, s.native_session_id, s.updated_at, t.source_message_id
+           FROM agent_sessions s
+           LEFT JOIN tasks t ON t.id = s.task_id
+           WHERE s.task_id IS NOT NULL OR s.scope_key LIKE 'task:%'`,
+        )
+        .all() as Array<{
+        agent_id: string;
+        scope_key: string;
+        channel_id: string | null;
+        task_id: string | null;
+        native_session_id: string;
+        updated_at: number;
+        source_message_id: string | null;
+      }>;
+
+      const deleteLegacySession = db.prepare(
+        "DELETE FROM agent_sessions WHERE agent_id = ? AND scope_key = ?",
+      );
+      const migrateToThreadSession = db.prepare(
+        `INSERT OR IGNORE INTO agent_sessions (
+          agent_id, scope_key, channel_id, thread_root_id, task_id, native_session_id, updated_at
+        ) VALUES (?, ?, ?, ?, NULL, ?, ?)`,
+      );
+
+      for (const s of legacyTaskSessions) {
+        deleteLegacySession.run(s.agent_id, s.scope_key);
+        if (s.channel_id && s.source_message_id) {
+          migrateToThreadSession.run(
+            s.agent_id,
+            `thread:${s.channel_id}:${s.source_message_id}`,
+            s.channel_id,
+            s.source_message_id,
+            s.native_session_id,
+            s.updated_at,
+          );
+        }
+      }
+
+      db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
       db.exec("COMMIT");
     } catch (error) {
       db.exec("ROLLBACK");

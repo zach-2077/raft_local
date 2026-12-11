@@ -150,6 +150,9 @@ export class WakeRouter {
       this.#store.resetConsecutiveAgentTurns(channel.id);
     }
 
+    const candidateRootId = message.threadRootId ?? message.id;
+    const linkedTasks = this.#store.getTasksForThreadRoot(channel.id, candidateRootId);
+
     // Determine target agents to wake (strictly restricted to members of this channel)
     const targetAgents = new Map<string, WakeJob["reason"]>();
     const memberSet = new Set(channel.memberIds);
@@ -174,13 +177,14 @@ export class WakeRouter {
       }
     }
 
-    if (message.taskId && message.authorId === "me" && targetAgents.size === 0) {
-      const task = this.#store.getTask(message.taskId);
-      for (const assigneeId of task?.assigneeIds ?? []) {
-        if (assigneeId === "me") continue;
-        const assignee = this.#store.getAgent(assigneeId);
-        if (assignee && !assignee.archivedAt && memberSet.has(assignee.id)) {
-          targetAgents.set(assignee.id, "task_assigned");
+    if (message.authorId === "me" && targetAgents.size === 0 && linkedTasks.length > 0) {
+      for (const task of linkedTasks) {
+        for (const assigneeId of task.assigneeIds) {
+          if (assigneeId === "me") continue;
+          const assignee = this.#store.getAgent(assigneeId);
+          if (assignee && !assignee.archivedAt && memberSet.has(assignee.id)) {
+            targetAgents.set(assignee.id, "task_assigned");
+          }
         }
       }
     }
@@ -189,9 +193,10 @@ export class WakeRouter {
 
     const effectiveThreadRootId =
       message.threadRootId ??
-      (channel.kind === "channel" && !message.taskId && this.#getReplyInThread()
+      (linkedTasks.length > 0 || (channel.kind === "channel" && this.#getReplyInThread())
         ? message.id
         : null);
+    const primaryTaskId = message.taskId ?? linkedTasks[0]?.id ?? null;
 
     // Loop-breaker check when an agent tries to wake another agent
     if (message.authorId !== "me") {
@@ -213,7 +218,6 @@ export class WakeRouter {
           channelId: channel.id,
           authorId: message.authorId,
           threadRootId: effectiveThreadRootId,
-          taskId: message.taskId,
           bodyMd: isEn
             ? `Agents have exchanged ${String(MAX_CONSECUTIVE_AGENT_TURNS)} consecutive automated turns. Paused waking ${pausedList}.`
             : `Agent 之间已连续自动对话 ${String(MAX_CONSECUTIVE_AGENT_TURNS)} 轮，已自动暂停唤醒 ${pausedList}。`,
@@ -229,7 +233,7 @@ export class WakeRouter {
         agentId,
         channelId: channel.id,
         threadRootId: effectiveThreadRootId,
-        taskId: message.taskId,
+        taskId: primaryTaskId,
         artifactId: null,
         reason,
       });
@@ -264,7 +268,7 @@ export class WakeRouter {
       this.#enqueue({
         agentId: agent.id,
         channelId: task.channelId,
-        threadRootId: null,
+        threadRootId: task.sourceMessageId,
         taskId: task.id,
         artifactId: null,
         reason: "task_assigned",
@@ -479,7 +483,6 @@ export class WakeRouter {
           channelId: channel.id,
           authorId: agent.id,
           threadRootId: job.threadRootId,
-          taskId: job.taskId,
           bodyMd: result.text.trim(),
         });
         this.#callbacks.onMessageAdded(posted);

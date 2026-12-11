@@ -452,12 +452,11 @@ export function registerIpcHandlers(deps: {
         channelId: input.channelId,
         title: fallbackTitle,
         description: input.bodyMd,
-        sourceMessageId: msg.id,
+        sourceMessageId: msg.threadRootId ?? msg.id,
         assigneeIds: validAssigneeIds,
         creatorId: "me",
       });
       broadcastPushEvent({ type: "task_updated", task });
-      deps.wakeRouter.handleTaskAssigned(task, "me");
     }
 
     const freshMsg = deps.store.getMessage(msg.id) ?? msg;
@@ -501,7 +500,15 @@ export function registerIpcHandlers(deps: {
   });
 
   ipcMain.handle("raftlocal:createTask", async (_ev, input: CreateTaskInput) => {
+    const hadSource = Boolean(input.sourceMessageId);
     const task = deps.store.createTask({ ...input, creatorId: "me" });
+    const rootMsg = deps.store.getMessage(task.sourceMessageId);
+    if (rootMsg) {
+      broadcastPushEvent({
+        type: hadSource ? "message_updated" : "message_added",
+        message: rootMsg,
+      });
+    }
     broadcastPushEvent({ type: "task_updated", task });
     deps.wakeRouter.handleTaskAssigned(task, "me");
     await broadcastSnapshot();
@@ -513,6 +520,10 @@ export function registerIpcHandlers(deps: {
     const prevSet = new Set(prev?.assigneeIds ?? []);
     const task = deps.store.updateTask(input);
     broadcastPushEvent({ type: "task_updated", task });
+    const rootMsg = deps.store.getMessage(task.sourceMessageId);
+    if (rootMsg) {
+      broadcastPushEvent({ type: "message_updated", message: rootMsg });
+    }
     const newlyAdded = task.assigneeIds.filter((id) => !prevSet.has(id));
     if (newlyAdded.length > 0) {
       deps.wakeRouter.handleTaskAssigned(task, "me", newlyAdded);
@@ -522,7 +533,13 @@ export function registerIpcHandlers(deps: {
   });
 
   ipcMain.handle("raftlocal:deleteTask", async (_ev, taskId: string) => {
-    deps.store.deleteTask(taskId);
+    const deleted = deps.store.deleteTask(taskId);
+    if (deleted) {
+      const rootMsg = deps.store.getMessage(deleted.sourceMessageId);
+      if (rootMsg) {
+        broadcastPushEvent({ type: "message_updated", message: rootMsg });
+      }
+    }
     await broadcastSnapshot();
   });
 
