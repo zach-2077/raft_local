@@ -115,6 +115,7 @@ export function CreateAgentDialog() {
     modelId: null,
     effort: null,
     serviceTier: null,
+    sessionIsolation: "channel",
   });
   const [cwd, setCwd] = useState(DEFAULT_AGENT_CWD_TEMPLATE);
   const [description, setDescription] = useState("");
@@ -131,6 +132,7 @@ export function CreateAgentDialog() {
         modelId: null,
         effort: null,
         serviceTier: null,
+        sessionIsolation: "channel",
       });
       setAvatarCandidates(freshCands);
       setAvatarSeed(freshCands[0] ?? "agent");
@@ -154,6 +156,7 @@ export function CreateAgentDialog() {
         modelId: runtimeCfg.modelId,
         effort: runtimeCfg.effort,
         serviceTier: runtimeCfg.serviceTier,
+        sessionIsolation: runtimeCfg.sessionIsolation,
         cwd,
         description,
         systemPrompt,
@@ -345,6 +348,7 @@ export function EditAgentDialog() {
     modelId: null,
     effort: null,
     serviceTier: null,
+    sessionIsolation: "channel",
   });
   const [cwd, setCwd] = useState("");
   const [description, setDescription] = useState("");
@@ -366,6 +370,7 @@ export function EditAgentDialog() {
         modelId: agent.modelId,
         effort: agent.effort,
         serviceTier: agent.serviceTier,
+        sessionIsolation: agent.sessionIsolation,
       });
       setCwd(agent.cwd);
       setDescription(agent.description);
@@ -388,6 +393,7 @@ export function EditAgentDialog() {
         modelId: runtimeCfg.modelId,
         effort: runtimeCfg.effort,
         serviceTier: runtimeCfg.serviceTier,
+        sessionIsolation: runtimeCfg.sessionIsolation,
         cwd,
         description,
         systemPrompt,
@@ -504,6 +510,7 @@ export function EditAgentDialog() {
               runtimes={runtimes}
               cwd={cwd}
               value={runtimeCfg}
+              previousSessionIsolation={agent?.sessionIsolation}
               onChange={setRuntimeCfg}
             />
 

@@ -739,6 +739,12 @@ export function AgentsDestination() {
                               @{ag.handle} · {ag.runtimeId}
                               {ag.modelId ? ` · ${ag.modelId}` : ""}
                               {ag.effort ? ` (${ag.effort})` : ""}
+                              {" · "}
+                              {ag.sessionIsolation === "none"
+                                ? t("不隔离", "No isolation")
+                                : ag.sessionIsolation === "thread"
+                                  ? t("按话题隔离", "By thread")
+                                  : t("按频道隔离", "By channel")}
                             </TextMono>
                           </div>
                         </div>

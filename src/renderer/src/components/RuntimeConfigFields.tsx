@@ -23,6 +23,7 @@ import type {
   RuntimeAvailability,
   RuntimeModelCatalog,
   RuntimeModelOption,
+  SessionIsolationLevel,
 } from "@shared/models";
 import { useI18n } from "../i18n";
 
@@ -35,17 +36,20 @@ export interface RuntimeConfigValue {
   modelId: string | null;
   effort: string | null;
   serviceTier: string | null;
+  sessionIsolation: SessionIsolationLevel;
 }
 
 export function RuntimeConfigFields({
   runtimes,
   cwd,
   value,
+  previousSessionIsolation,
   onChange,
 }: {
   runtimes: RuntimeAvailability[];
   cwd: string;
   value: RuntimeConfigValue;
+  previousSessionIsolation?: SessionIsolationLevel;
   onChange: (next: RuntimeConfigValue) => void;
 }) {
   const { resolvedMode } = useTheme();
@@ -157,6 +161,7 @@ export function RuntimeConfigFields({
                     modelId: null,
                     effort: null,
                     serviceTier: null,
+                    sessionIsolation: value.sessionIsolation,
                   });
                 }}
                 className={`flex cursor-pointer items-center justify-between rounded-lg border-[1.5px] px-3 py-2 text-left transition-colors ${
@@ -377,6 +382,57 @@ export function RuntimeConfigFields({
           </div>
         </Field>
       ) : null}
+
+      <Field>
+        <FieldLabel>
+          {t("会话隔离级别 (Session Isolation)", "Session Isolation")}
+        </FieldLabel>
+        <div className="flex flex-wrap gap-1.5 pt-1">
+          {(
+            [
+              { id: "none", label: t("不隔离", "No isolation") },
+              { id: "channel", label: t("按频道隔离", "By channel") },
+              { id: "thread", label: t("按话题隔离", "By thread") },
+            ] as const
+          ).map((opt) => (
+            <Button
+              key={opt.id}
+              type="button"
+              size="xs"
+              data-testid={`dialog-isolation-${opt.id}`}
+              variant={value.sessionIsolation === opt.id ? "accent" : "outline"}
+              onClick={() => onChange({ ...value, sessionIsolation: opt.id })}
+            >
+              {opt.label}
+            </Button>
+          ))}
+        </div>
+        <TextSans size="caption" variant="note">
+          {value.sessionIsolation === "none"
+            ? t(
+                "所有频道、私聊与话题共享同一个原生会话上下文（按序排队执行）。",
+                "One shared native session across all channels, DMs, and threads (serialized).",
+              )
+            : value.sessionIsolation === "thread"
+              ? t(
+                  "每个话题 (Thread) 或任务各自拥有独立会话（支持同频道多话题并行），未进话题的顶层消息共享该频道/私聊的主会话。",
+                  "Independent native session per thread or task (concurrent across threads); top-level messages share a main session per channel/DM.",
+                )
+              : t(
+                  "每个频道或私聊各自拥有独立会话，同一频道内的话题共享上下文。",
+                  "Independent native session per channel or DM; threads within a channel share context.",
+                )}
+        </TextSans>
+        {previousSessionIsolation &&
+        previousSessionIsolation !== value.sessionIsolation ? (
+          <TextSans size="caption" variant="danger">
+            {t(
+              "提示：修改隔离级别将在保存时清空并重置该 Agent 已有的全部会话绑定。",
+              "Note: Changing the isolation level will clear and reset all existing session bindings for this Agent when saved.",
+            )}
+          </TextSans>
+        ) : null}
+      </Field>
     </div>
   );
 }

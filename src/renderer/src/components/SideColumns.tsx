@@ -90,6 +90,7 @@ import {
 import type {
   AgentActivityStep,
   AgentInspectInfo,
+  AgentSessionBinding,
   ChatMessage,
   TaskStatus,
 } from "@shared/models";
@@ -1011,6 +1012,33 @@ function formatCompactBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function formatSessionBindingLabel(
+  sb: AgentSessionBinding,
+  t: (zh: string, en: string) => string,
+): string {
+  if (sb.scopeKind === "global") {
+    return t("全局共享会话", "Global session");
+  }
+  const channelLabel =
+    sb.channelKind === "dm"
+      ? t("私聊", "DM")
+      : sb.channelSlug
+        ? `#${sb.channelSlug}`
+        : (sb.channelId ?? "channel");
+  if (sb.scopeKind === "task") {
+    return sb.taskRef ?? `${channelLabel}:task`;
+  }
+  if (sb.scopeKind === "thread") {
+    const threadLabel =
+      sb.threadPreview ??
+      (sb.threadRootId
+        ? `${t("话题", "thread")} ${sb.threadRootId.replace(/^msg_/, "").slice(0, 6)}`
+        : t("话题", "thread"));
+    return `${channelLabel} · ${threadLabel}`;
+  }
+  return channelLabel;
+}
+
 function AgentProfileColumn({ agentId }: { agentId: string }) {
   const agents = useWorkspaceStore((s) => s.agents);
   const runtimes = useWorkspaceStore((s) => s.runtimes);
@@ -1038,7 +1066,14 @@ function AgentProfileColumn({ agentId }: { agentId: string }) {
   useEffect(() => {
     if (!agentId) return;
     void window.raftLocal.inspectAgent(agentId).then(setInspect);
-  }, [agentId, lastStepId, agent?.status, tab]);
+  }, [
+    agentId,
+    lastStepId,
+    agent?.status,
+    agent?.sessionIsolation,
+    agent?.nativeSessionId,
+    tab,
+  ]);
 
   useEffect(() => {
     if (!agentId || agent?.status !== "working") return;
@@ -1058,10 +1093,7 @@ function AgentProfileColumn({ agentId }: { agentId: string }) {
       : runtime.iconLight
     : undefined;
 
-  const activeStream = liveStreams.find((s) => s.agentId === agent.id) ?? null;
-  const activeStreamChannel = activeStream
-    ? channels.find((c) => c.id === activeStream.channelId)
-    : null;
+  const agentActiveStreams = liveStreams.filter((s) => s.agentId === agent.id);
   const recentTurns = summarizeRecentTurns(steps, isZh);
   const agentProcs = procs.filter((p) => p.agentId === agent.id);
   const effortLabel = agent.effort
@@ -1110,10 +1142,10 @@ function AgentProfileColumn({ agentId }: { agentId: string }) {
             </PanelAction>
           ) : null}
           <PanelAction
-            aria-label={t("重置全部频道会话", "Reset all channel sessions")}
+            aria-label={t("重置全部会话", "Reset all sessions")}
             title={t(
-              "重置该 Agent 在所有频道的原生会话上下文",
-              "Reset native session context across all channels",
+              "重置该 Agent 已绑定的全部原生会话上下文",
+              "Reset all bound native session contexts for this Agent",
             )}
             onClick={() =>
               void window.raftLocal
@@ -1284,27 +1316,44 @@ function AgentProfileColumn({ agentId }: { agentId: string }) {
                     <ChevronRight className="size-3.5" />
                   </button>
 
-                  {activeStream ? (
-                    <div className="space-y-1 rounded-md border border-line-seam bg-fill-subtle p-2.5">
-                      <div className="flex items-center gap-2">
-                        <Badge variant="busy" appearance="soft">
-                          {activeStream.activeToolTitle || t("思考中…", "Thinking…")}
-                        </Badge>
-                        {activeStreamChannel ? (
-                          <TextMono size="meta" variant="note">
-                            #{activeStreamChannel.slug}
-                          </TextMono>
-                        ) : null}
-                      </div>
-                      {activeStream.activeToolDetail ? (
-                        <TextMono size="meta" variant="note" className="truncate">
-                          {activeStream.activeToolDetail}
-                        </TextMono>
-                      ) : null}
+                  {agentActiveStreams.length > 0 ? (
+                    <div className="space-y-1.5">
+                      {agentActiveStreams.map((stream) => {
+                        const streamChannel = channels.find(
+                          (c) => c.id === stream.channelId,
+                        );
+                        return (
+                          <div
+                            key={stream.turnId}
+                            className="space-y-1 rounded-md border border-line-seam bg-fill-subtle p-2.5"
+                          >
+                            <div className="flex items-center gap-2">
+                              <Badge variant="busy" appearance="soft">
+                                {stream.activeToolTitle || t("思考中…", "Thinking…")}
+                              </Badge>
+                              {streamChannel ? (
+                                <TextMono size="meta" variant="note">
+                                  {streamChannel.kind === "dm"
+                                    ? t("私聊", "DM")
+                                    : `#${streamChannel.slug}`}
+                                  {stream.threadRootId
+                                    ? `:${stream.threadRootId.replace(/^msg_/, "").slice(0, 6)}`
+                                    : ""}
+                                </TextMono>
+                              ) : null}
+                            </div>
+                            {stream.activeToolDetail ? (
+                              <TextMono size="meta" variant="note" className="truncate">
+                                {stream.activeToolDetail}
+                              </TextMono>
+                            ) : null}
+                          </div>
+                        );
+                      })}
                     </div>
                   ) : null}
 
-                  {recentTurns.length === 0 && !activeStream ? (
+                  {recentTurns.length === 0 && agentActiveStreams.length === 0 ? (
                     <TextSans size="small" variant="note">
                       {t(
                         `还没有运行记录，在已加入的频道或私聊中 @${agent.handle} 即可开始工作。`,
@@ -1473,32 +1522,74 @@ function AgentProfileColumn({ agentId }: { agentId: string }) {
                   <DescriptionItem>
                     <DescriptionTerm>{t("会话隔离", "Sessions")}</DescriptionTerm>
                     <DescriptionDetails className="space-y-1.5">
-                      <div>
-                        <Badge variant="default" appearance="soft">
-                          {t("按频道独立隔离", "Isolated per channel")}
-                        </Badge>
+                      <div className="flex flex-wrap gap-1">
+                        {(
+                          [
+                            { id: "none", label: t("不隔离", "No isolation") },
+                            { id: "channel", label: t("按频道", "By channel") },
+                            { id: "thread", label: t("按话题", "By thread") },
+                          ] as const
+                        ).map((opt) => {
+                          const active = agent.sessionIsolation === opt.id;
+                          return (
+                            <Button
+                              key={opt.id}
+                              type="button"
+                              size="xs"
+                              data-testid={`profile-isolation-${opt.id}`}
+                              variant={active ? "accent" : "outline"}
+                              onClick={() => {
+                                if (active) return;
+                                void window.raftLocal
+                                  .updateAgent({
+                                    id: agent.id,
+                                    sessionIsolation: opt.id,
+                                  })
+                                  .then(() =>
+                                    window.raftLocal
+                                      .inspectAgent(agent.id)
+                                      .then(setInspect),
+                                  );
+                              }}
+                            >
+                              {opt.label}
+                            </Button>
+                          );
+                        })}
                       </div>
-                      {(inspect?.channelSessions?.length ?? 0) > 0 ? (
+                      <TextSans size="caption" variant="note">
+                        {agent.sessionIsolation === "none"
+                          ? t(
+                              "全局共享同一会话（跨频道与话题）",
+                              "Shared global session across channels & threads",
+                            )
+                          : agent.sessionIsolation === "thread"
+                            ? t(
+                                "按话题/任务独立隔离，顶层消息共享频道主会话",
+                                "Isolated per thread/task; top-level shares channel session",
+                              )
+                            : t("按频道独立隔离", "Isolated per channel")}
+                      </TextSans>
+                      {(inspect?.sessions?.length ?? 0) > 0 ? (
                         <div className="flex flex-wrap gap-1.5">
-                          {inspect!.channelSessions.map((cs) => (
+                          {inspect!.sessions.map((sb) => (
                             <Badge
-                              key={cs.channelId}
+                              key={sb.scopeKey}
                               variant="default"
                               appearance="outline"
-                              className="inline-flex items-center gap-1"
+                              className="inline-flex max-w-full items-center gap-1"
+                              title={`${sb.scopeKey} (${sb.nativeSessionId})`}
                             >
-                              <span>
-                                {cs.channelKind === "dm"
-                                  ? t("私聊", "DM")
-                                  : `#${cs.channelSlug}`}
+                              <span className="max-w-44 truncate">
+                                {formatSessionBindingLabel(sb, t)}
                               </span>
                               <button
                                 type="button"
-                                className="cursor-pointer opacity-70 hover:opacity-100"
-                                title={t("重置此频道会话", "Reset this channel session")}
+                                className="shrink-0 cursor-pointer opacity-70 hover:opacity-100"
+                                title={t("重置此会话", "Reset this session")}
                                 onClick={() => {
                                   void window.raftLocal
-                                    .resetAgentSession(agent.id, cs.channelId)
+                                    .resetAgentSession(agent.id, sb.scopeKey)
                                     .then(() =>
                                       window.raftLocal
                                         .inspectAgent(agent.id)

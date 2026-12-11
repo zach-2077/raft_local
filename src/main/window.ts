@@ -86,6 +86,7 @@ export function createMainWindow(store?: WorkspaceStore): BrowserWindow {
               let mentionAutofilled = "";
               let uninvitedMentionBlocked = false;
               let i18nSwitchOk = false;
+              let isolationSwitchOk = false;
               let pixelAvatarRendered = false;
               let headerAligned = false;
               let headerCenterDelta = 99;
@@ -242,6 +243,20 @@ export function createMainWindow(store?: WorkspaceStore): BrowserWindow {
                     i18nSwitchOk =
                       zhOk && enOk && document.documentElement.lang === "zh-CN";
 
+                    // Verify switching agent session isolation in ProfilePanel updates immediately
+                    const threadIsoBtn = document.querySelector(
+                      '[data-testid="profile-isolation-thread"]',
+                    );
+                    if (threadIsoBtn) {
+                      threadIsoBtn.click();
+                      await sleep(100);
+                      const snapAfterThread = await window.raftLocal.getSnapshot();
+                      const agAfterThread = snapAfterThread.agents.find(
+                        (a) => a.id === ag.id,
+                      );
+                      isolationSwitchOk = agAfterThread?.sessionIsolation === "thread";
+                    }
+
                     if (zhOk) {
                       const panels = document.querySelectorAll('[data-slot="resizable-panel"]');
                       const rightPanel = panels[1];
@@ -293,6 +308,7 @@ export function createMainWindow(store?: WorkspaceStore): BrowserWindow {
                   mentionAutofilled === "hi @testbot " &&
                   uninvitedMentionBlocked &&
                   i18nSwitchOk &&
+                  isolationSwitchOk &&
                   pixelAvatarRendered &&
                   userAvatarCustomOk &&
                   fontTypographyOk &&
@@ -313,6 +329,7 @@ export function createMainWindow(store?: WorkspaceStore): BrowserWindow {
                 mentionAutofilled,
                 uninvitedMentionBlocked,
                 i18nSwitchOk,
+                isolationSwitchOk,
                 pixelAvatarRendered,
                 userAvatarCustomOk,
                 fontTypographyOk,

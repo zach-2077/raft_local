@@ -696,7 +696,10 @@ export function MessageStream({
                   size="compact"
                   variant="danger-outline"
                   onClick={() =>
-                    void window.raftLocal.stopAgent(stream.agentId, stream.channelId)
+                    void window.raftLocal.stopAgent(
+                      stream.agentId,
+                      stream.sessionScopeKey,
+                    )
                   }
                 >
                   <Square className="size-2.5" />
