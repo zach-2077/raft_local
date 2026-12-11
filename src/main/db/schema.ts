@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 
 export function applyMigrations(db: DatabaseSync): void {
   db.exec(`
@@ -118,6 +118,7 @@ export function applyMigrations(db: DatabaseSync): void {
           status TEXT NOT NULL DEFAULT 'todo',
           creator_id TEXT NOT NULL,
           assignee_id TEXT,
+          assignees_json TEXT NOT NULL DEFAULT '[]',
           updated_at INTEGER NOT NULL,
           created_at INTEGER NOT NULL,
           UNIQUE (channel_id, number)
@@ -275,6 +276,24 @@ export function applyMigrations(db: DatabaseSync): void {
 
         DROP TABLE IF EXISTS agent_channel_sessions;
 
+        PRAGMA user_version = 5;
+      `);
+      db.exec("COMMIT");
+      currentVersion = 5;
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  if (currentVersion === 5) {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      db.exec(`
+        ALTER TABLE tasks ADD COLUMN assignees_json TEXT NOT NULL DEFAULT '[]';
+        UPDATE tasks
+        SET assignees_json = json_array(assignee_id)
+        WHERE assignee_id IS NOT NULL AND trim(assignee_id) != '';
         PRAGMA user_version = ${SCHEMA_VERSION};
       `);
       db.exec("COMMIT");

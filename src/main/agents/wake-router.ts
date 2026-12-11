@@ -174,10 +174,11 @@ export class WakeRouter {
       }
     }
 
-    if (message.taskId && message.authorId === "me") {
+    if (message.taskId && message.authorId === "me" && targetAgents.size === 0) {
       const task = this.#store.getTask(message.taskId);
-      if (task?.assigneeId && task.assigneeId !== "me") {
-        const assignee = this.#store.getAgent(task.assigneeId);
+      for (const assigneeId of task?.assigneeIds ?? []) {
+        if (assigneeId === "me") continue;
+        const assignee = this.#store.getAgent(assigneeId);
         if (assignee && !assignee.archivedAt && memberSet.has(assignee.id)) {
           targetAgents.set(assignee.id, "task_assigned");
         }
@@ -235,28 +236,40 @@ export class WakeRouter {
     }
   }
 
-  handleTaskAssigned(task: TaskItem, actorId: string): void {
-    if (!task.assigneeId || task.assigneeId === "me" || task.assigneeId === actorId) {
-      return;
-    }
+  handleTaskAssigned(
+    task: TaskItem,
+    actorId: string,
+    targetAssigneeIds?: readonly string[],
+  ): void {
+    const candidates = targetAssigneeIds ?? task.assigneeIds;
+    if (candidates.length === 0) return;
     const channel = this.#store.getChannel(task.channelId);
-    const agent = this.#store.getAgent(task.assigneeId);
-    if (!agent || agent.archivedAt || !channel || !channel.memberIds.includes(agent.id)) {
-      return;
-    }
+    if (!channel) return;
 
-    if (actorId === "me") {
-      this.#store.resetConsecutiveAgentTurns(task.channelId);
-    }
+    let resetDone = false;
+    for (const assigneeId of candidates) {
+      if (!assigneeId || assigneeId === "me" || assigneeId === actorId) {
+        continue;
+      }
+      const agent = this.#store.getAgent(assigneeId);
+      if (!agent || agent.archivedAt || !channel.memberIds.includes(agent.id)) {
+        continue;
+      }
 
-    this.#enqueue({
-      agentId: agent.id,
-      channelId: task.channelId,
-      threadRootId: null,
-      taskId: task.id,
-      artifactId: null,
-      reason: "task_assigned",
-    });
+      if (actorId === "me" && !resetDone) {
+        this.#store.resetConsecutiveAgentTurns(task.channelId);
+        resetDone = true;
+      }
+
+      this.#enqueue({
+        agentId: agent.id,
+        channelId: task.channelId,
+        threadRootId: null,
+        taskId: task.id,
+        artifactId: null,
+        reason: "task_assigned",
+      });
+    }
   }
 
   handleArtifactCommented(artifact: ArtifactDetail, commentAuthorId: string): void {
@@ -563,8 +576,10 @@ export class WakeRouter {
     if (params.taskId) {
       const task = this.#store.getTask(params.taskId);
       if (task) {
+        const assigneeLabels = task.assigneeIds.map((id) => this.#authorLabel(id));
         lines.push(
           `Assigned Task ${task.ref}: ${task.title} [status=${task.status}]`,
+          assigneeLabels.length > 0 ? `Task assignees: ${assigneeLabels.join(", ")}` : "",
           task.description ? `Task details: ${task.description}` : "",
           "",
         );
@@ -610,7 +625,7 @@ export class WakeRouter {
       `  <your markdown reply; mention a peer like @peer-handle only when handing off work>`,
       `  RAFTMSG`,
       `- Read more context: ${cliCmd} message read --target "${baseTarget}" --limit 30`,
-      `- Manage tasks: ${cliCmd} task list --channel "#${params.channelSlug}" | ${cliCmd} task create --target "#${params.channelSlug}" --title "..." | ${cliCmd} task update --ref "#${params.channelSlug}:#1" --status in_progress`,
+      `- Manage tasks: ${cliCmd} task list --channel "#${params.channelSlug}" | ${cliCmd} task create --target "#${params.channelSlug}" --title "..." | ${cliCmd} task update --ref "#${params.channelSlug}:#1" --status backlog|todo|in_progress|in_review|done|closed`,
       `- Publish HTML/Markdown artifact: ${cliCmd} artifact publish --target "#${params.channelSlug}" --title "..." --file <path>`,
       `- Manage background dev servers: ${cliCmd} proc start --name dev -- <cmd> | ${cliCmd} proc list | ${cliCmd} proc stop --name dev`,
     );

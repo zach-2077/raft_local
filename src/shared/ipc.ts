@@ -90,6 +90,7 @@ export interface CreateTaskInput {
   description?: string;
   sourceMessageId?: string | null;
   assigneeId?: string | null;
+  assigneeIds?: string[];
 }
 
 export interface UpdateTaskInput {
@@ -98,6 +99,7 @@ export interface UpdateTaskInput {
   description?: string;
   status?: TaskStatus;
   assigneeId?: string | null;
+  assigneeIds?: string[];
 }
 
 export interface PublishArtifactInput {

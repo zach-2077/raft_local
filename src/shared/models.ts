@@ -115,6 +115,7 @@ export interface TaskBadgeSummary {
   title: string;
   status: TaskStatus;
   assigneeId: ActorId | null;
+  assigneeIds: ActorId[];
 }
 
 export interface MessageAttachmentItem {
@@ -154,7 +155,28 @@ export interface ChatMessage {
   createdAt: number;
 }
 
-export type TaskStatus = "backlog" | "todo" | "in_progress" | "done" | "closed";
+export const TASK_STATUSES = [
+  "backlog",
+  "todo",
+  "in_progress",
+  "in_review",
+  "done",
+  "closed",
+] as const;
+
+export type TaskStatus = (typeof TASK_STATUSES)[number];
+
+export function normalizeTaskStatus(raw: unknown): TaskStatus {
+  if (typeof raw === "string") {
+    const cleaned = raw.trim().toLowerCase().replace(/-/g, "_");
+    if ((TASK_STATUSES as readonly string[]).includes(cleaned)) {
+      return cleaned as TaskStatus;
+    }
+  }
+  throw new Error(
+    `Invalid task status "${String(raw)}". Expected one of: ${TASK_STATUSES.join(", ")}`,
+  );
+}
 
 export interface TaskItem {
   id: string;
@@ -168,6 +190,7 @@ export interface TaskItem {
   status: TaskStatus;
   creatorId: ActorId;
   assigneeId: ActorId | null;
+  assigneeIds: ActorId[];
   replyCount: number;
   updatedAt: number;
   createdAt: number;

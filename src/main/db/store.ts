@@ -15,6 +15,7 @@ import type {
 } from "@shared/ipc";
 import {
   normalizeSessionIsolation,
+  normalizeTaskStatus,
   type ActivityFeedEntry,
   type ActorId,
   type AgentProfile,
@@ -548,9 +549,25 @@ export class WorkspaceStore {
       this.#db
         .prepare("DELETE FROM channel_members WHERE actor_id = ?")
         .run(agent.id);
-      this.#db
-        .prepare("UPDATE tasks SET assignee_id = NULL WHERE assignee_id = ?")
-        .run(agent.id);
+      const taskRowsWithAgent = this.#db
+        .prepare(
+          "SELECT id, assignee_id, assignees_json FROM tasks WHERE assignee_id = ? OR assignees_json LIKE ?",
+        )
+        .all(agent.id, `%${agent.id}%`) as Array<{
+        id: string;
+        assignee_id: string | null;
+        assignees_json: string | null;
+      }>;
+      const updateTaskAssignees = this.#db.prepare(
+        "UPDATE tasks SET assignee_id = ?, assignees_json = ? WHERE id = ?",
+      );
+      for (const tRow of taskRowsWithAgent) {
+        const parsed = this.#parseStoredAssignees(
+          tRow.assignees_json,
+          tRow.assignee_id,
+        ).filter((aid) => aid !== agent.id);
+        updateTaskAssignees.run(parsed[0] ?? null, JSON.stringify(parsed), tRow.id);
+      }
       this.#db
         .prepare("UPDATE tasks SET creator_id = ? WHERE creator_id = ?")
         .run(legacyLabel, agent.id);
@@ -1276,17 +1293,24 @@ export class WorkspaceStore {
 
     const taskRows = this.#db
       .prepare(
-        "SELECT id, number, title, status, assignee_id FROM tasks WHERE source_message_id = ? ORDER BY number ASC",
+        "SELECT id, number, title, status, assignee_id, assignees_json FROM tasks WHERE source_message_id = ? ORDER BY number ASC",
       )
       .all(id) as Record<string, unknown>[];
-    const linkedTasks: TaskBadgeSummary[] = taskRows.map((t) => ({
-      id: String(t["id"]),
-      number: Number(t["number"]),
-      ref: `#${channelSlug}:#${String(t["number"])}`,
-      title: String(t["title"]),
-      status: String(t["status"]) as TaskStatus,
-      assigneeId: t["assignee_id"] != null ? String(t["assignee_id"]) : null,
-    }));
+    const linkedTasks: TaskBadgeSummary[] = taskRows.map((t) => {
+      const assigneeIds = this.#parseStoredAssignees(
+        t["assignees_json"],
+        t["assignee_id"],
+      );
+      return {
+        id: String(t["id"]),
+        number: Number(t["number"]),
+        ref: `#${channelSlug}:#${String(t["number"])}`,
+        title: String(t["title"]),
+        status: String(t["status"]) as TaskStatus,
+        assigneeId: assigneeIds[0] ?? null,
+        assigneeIds,
+      };
+    });
 
     return {
       seq: Number(row["seq"]),
@@ -1315,17 +1339,72 @@ export class WorkspaceStore {
 
   // ---- Tasks ----
 
+  #parseStoredAssignees(rawJson: unknown, fallbackSingle: unknown): ActorId[] {
+    if (typeof rawJson === "string" && rawJson.trim()) {
+      try {
+        const parsed = JSON.parse(rawJson) as unknown;
+        if (Array.isArray(parsed)) {
+          const out: ActorId[] = [];
+          for (const item of parsed) {
+            if (typeof item === "string" && item.trim() && !out.includes(item.trim())) {
+              out.push(item.trim());
+            }
+          }
+          if (out.length > 0 || !fallbackSingle) {
+            return out;
+          }
+        }
+      } catch {
+        // Fallback below
+      }
+    }
+    if (typeof fallbackSingle === "string" && fallbackSingle.trim()) {
+      return [fallbackSingle.trim()];
+    }
+    return [];
+  }
+
+  #resolveTaskAssignees(
+    channel: ChannelInfo | null,
+    rawInput: readonly (string | null | undefined)[],
+  ): ActorId[] {
+    const resolved: ActorId[] = [];
+    for (const rawEntry of rawInput) {
+      if (!rawEntry) continue;
+      for (const piece of rawEntry.split(",")) {
+        const token = piece.trim();
+        if (!token) continue;
+        const lower = token.replace(/^@+/, "").toLowerCase();
+        if (lower === "none" || lower === "unassigned" || lower === "null") {
+          continue;
+        }
+        if (lower === "me") {
+          if (!resolved.includes("me")) resolved.push("me");
+          continue;
+        }
+        const ag = this.getAgent(token);
+        if (ag && !ag.archivedAt && channel?.memberIds.includes(ag.id)) {
+          if (!resolved.includes(ag.id)) {
+            resolved.push(ag.id);
+          }
+        }
+      }
+    }
+    return resolved;
+  }
+
   createTask(input: CreateTaskInput & { creatorId?: ActorId }): TaskItem {
     const channel = this.getChannel(input.channelId);
     if (!channel) throw new Error(`Unknown channel: ${input.channelId}`);
 
-    let assigneeId: string | null = input.assigneeId ?? null;
-    if (assigneeId && assigneeId !== "me") {
-      const ag = assigneeId.startsWith("ag_")
-        ? this.getAgent(assigneeId)
-        : this.getAgent(assigneeId);
-      assigneeId = ag && channel.memberIds.includes(ag.id) ? ag.id : null;
-    }
+    const rawAssignees =
+      input.assigneeIds !== undefined
+        ? input.assigneeIds
+        : input.assigneeId
+          ? [input.assigneeId]
+          : [];
+    const assigneeIds = this.#resolveTaskAssignees(channel, rawAssignees);
+    const primaryAssigneeId = assigneeIds[0] ?? null;
 
     const id = `tsk_${randomUUID().slice(0, 12)}`;
     const now = Date.now();
@@ -1339,8 +1418,8 @@ export class WorkspaceStore {
         .prepare(
           `INSERT INTO tasks (
             id, channel_id, number, source_message_id, title, description,
-            status, creator_id, assignee_id, updated_at, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, 'todo', ?, ?, ?, ?)`,
+            status, creator_id, assignee_id, assignees_json, updated_at, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, 'todo', ?, ?, ?, ?, ?)`,
         )
         .run(
           id,
@@ -1350,7 +1429,8 @@ export class WorkspaceStore {
           input.title.trim(),
           (input.description ?? "").trim(),
           input.creatorId ?? "me",
-          assigneeId,
+          primaryAssigneeId,
+          JSON.stringify(assigneeIds),
           now,
           now,
         );
@@ -1363,12 +1443,18 @@ export class WorkspaceStore {
     if (!current) throw new Error(`Unknown task: ${input.taskId}`);
     const channel = this.getChannel(current.channelId);
 
-    let nextAssignee =
-      input.assigneeId !== undefined ? input.assigneeId : current.assigneeId;
-    if (nextAssignee && nextAssignee !== "me") {
-      const ag = this.getAgent(nextAssignee);
-      nextAssignee = ag && channel?.memberIds.includes(ag.id) ? ag.id : null;
+    const nextStatus =
+      input.status !== undefined ? normalizeTaskStatus(input.status) : current.status;
+
+    let nextAssigneeIds = current.assigneeIds;
+    if (input.assigneeIds !== undefined) {
+      nextAssigneeIds = this.#resolveTaskAssignees(channel, input.assigneeIds);
+    } else if (input.assigneeId !== undefined) {
+      nextAssigneeIds = input.assigneeId
+        ? this.#resolveTaskAssignees(channel, [input.assigneeId])
+        : [];
     }
+    const nextPrimaryAssignee = nextAssigneeIds[0] ?? null;
 
     this.#db
       .prepare(
@@ -1377,14 +1463,16 @@ export class WorkspaceStore {
           description = ?,
           status = ?,
           assignee_id = ?,
+          assignees_json = ?,
           updated_at = ?
          WHERE id = ?`,
       )
       .run(
         input.title !== undefined ? input.title.trim() || current.title : current.title,
         input.description !== undefined ? input.description.trim() : current.description,
-        input.status ?? current.status,
-        nextAssignee,
+        nextStatus,
+        nextPrimaryAssignee,
+        JSON.stringify(nextAssigneeIds),
         Date.now(),
         current.id,
       );
@@ -1441,6 +1529,11 @@ export class WorkspaceStore {
       .prepare("SELECT COUNT(*) AS cnt FROM messages WHERE task_id = ?")
       .get(id) as { cnt?: number } | undefined;
 
+    const assigneeIds = this.#parseStoredAssignees(
+      row["assignees_json"],
+      row["assignee_id"],
+    );
+
     return {
       id,
       channelId,
@@ -1453,7 +1546,8 @@ export class WorkspaceStore {
       description: String(row["description"] ?? ""),
       status: String(row["status"]) as TaskStatus,
       creatorId: String(row["creator_id"]),
-      assigneeId: row["assignee_id"] != null ? String(row["assignee_id"]) : null,
+      assigneeId: assigneeIds[0] ?? null,
+      assigneeIds,
       replyCount: Number(replyCnt?.cnt ?? 0),
       updatedAt: Number(row["updated_at"]),
       createdAt: Number(row["created_at"]),

@@ -432,12 +432,18 @@ export function registerIpcHandlers(deps: {
 
     if (input.createTask) {
       const channel = deps.store.getChannel(input.channelId);
-      const firstMention = msg.mentions.find((m) => m !== "me");
-      const mentionedAgent = firstMention ? deps.store.getAgent(firstMention) : null;
-      const validAssigneeId =
-        mentionedAgent && channel?.memberIds.includes(mentionedAgent.id)
-          ? mentionedAgent.id
-          : null;
+      const validAssigneeIds: string[] = [];
+      for (const m of msg.mentions) {
+        if (m === "me") continue;
+        const mentionedAgent = deps.store.getAgent(m);
+        if (
+          mentionedAgent &&
+          channel?.memberIds.includes(mentionedAgent.id) &&
+          !validAssigneeIds.includes(mentionedAgent.id)
+        ) {
+          validAssigneeIds.push(mentionedAgent.id);
+        }
+      }
       const fallbackTitle =
         input.bodyMd.split("\n")[0]?.slice(0, 120) ||
         input.attachments?.[0]?.fileName ||
@@ -447,7 +453,7 @@ export function registerIpcHandlers(deps: {
         title: fallbackTitle,
         description: input.bodyMd,
         sourceMessageId: msg.id,
-        assigneeId: validAssigneeId,
+        assigneeIds: validAssigneeIds,
         creatorId: "me",
       });
       broadcastPushEvent({ type: "task_updated", task });
@@ -504,10 +510,12 @@ export function registerIpcHandlers(deps: {
 
   ipcMain.handle("raftlocal:updateTask", async (_ev, input: UpdateTaskInput) => {
     const prev = deps.store.getTask(input.taskId);
+    const prevSet = new Set(prev?.assigneeIds ?? []);
     const task = deps.store.updateTask(input);
     broadcastPushEvent({ type: "task_updated", task });
-    if (task.assigneeId && task.assigneeId !== prev?.assigneeId) {
-      deps.wakeRouter.handleTaskAssigned(task, "me");
+    const newlyAdded = task.assigneeIds.filter((id) => !prevSet.has(id));
+    if (newlyAdded.length > 0) {
+      deps.wakeRouter.handleTaskAssigned(task, "me", newlyAdded);
     }
     await broadcastSnapshot();
     return task;

@@ -162,8 +162,8 @@ Usage:
   lraft message search <query> [--target "#general"]
   lraft task list [--channel "#general"]
   lraft task view --ref "#general:#1"
-  lraft task create --target "#general" --title "..." [--description "..."] [--message-id <id>] [--assignee @peer]
-  lraft task update --ref "#general:#1" [--status todo|in_progress|done|backlog|closed] [--assignee @peer]
+  lraft task create --target "#general" --title "..." [--description "..."] [--message-id <id>] [--assignee @peer]...
+  lraft task update --ref "#general:#1" [--status backlog|todo|in_progress|in_review|done|closed] [--assignee @peer|none]...
   lraft task reply --ref "#general:#1" [--body "..."]   (or pipe stdin)
   lraft artifact publish --target "#general" --title "..." --file <path> [--id <artifactId>] [--note "..."]
   lraft artifact comments --id <artifactId>
@@ -171,6 +171,24 @@ Usage:
   lraft proc list
   lraft proc stop --name <jobName>
 `);
+}
+
+function formatCliTaskAssignees(task: Record<string, unknown>): string {
+  const list = Array.isArray(task["assigneeIds"])
+    ? (task["assigneeIds"] as unknown[]).map(String).filter(Boolean)
+    : task["assigneeId"]
+      ? [String(task["assigneeId"])]
+      : [];
+  return list.length > 0 ? list.join(",") : "unassigned";
+}
+
+function parseAssigneeFlagList(
+  raw: string | boolean | string[] | undefined,
+): string[] | undefined {
+  if (raw === undefined) return undefined;
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw === "string") return [raw];
+  return [];
 }
 
 async function main(): Promise<void> {
@@ -305,7 +323,7 @@ async function main(): Promise<void> {
     }
     for (const t of tasks) {
       process.stdout.write(
-        `${String(t["ref"])} [${String(t["status"])}] ${String(t["title"])} (assignee=${String(t["assigneeId"] ?? "unassigned")})\n`,
+        `${String(t["ref"])} [${String(t["status"])}] ${String(t["title"])} (assignees=${formatCliTaskAssignees(t)})\n`,
       );
     }
     return;
@@ -316,7 +334,7 @@ async function main(): Promise<void> {
     const data = await callApi(conn, "GET", `/api/task/view?ref=${encodeURIComponent(ref)}`);
     const t = data["task"] as Record<string, unknown>;
     process.stdout.write(
-      `${String(t["ref"])} [${String(t["status"])}] ${String(t["title"])}\nAssignee: ${String(t["assigneeId"] ?? "unassigned")}\n${String(t["description"] ?? "")}\n`,
+      `${String(t["ref"])} [${String(t["status"])}] ${String(t["title"])}\nAssignees: ${formatCliTaskAssignees(t)}\n${String(t["description"] ?? "")}\n`,
     );
     const msgs = (data["messages"] as Array<Record<string, unknown>>) ?? [];
     for (const m of msgs) {
@@ -330,13 +348,13 @@ async function main(): Promise<void> {
     const title = typeof flags["title"] === "string" ? flags["title"] : extraPos.join(" ");
     const description = typeof flags["description"] === "string" ? flags["description"] : "";
     const messageId = typeof flags["message-id"] === "string" ? flags["message-id"] : null;
-    const assignee = typeof flags["assignee"] === "string" ? flags["assignee"] : null;
+    const assignees = parseAssigneeFlagList(flags["assignee"]) ?? [];
     const data = await callApi(conn, "POST", "/api/task/create", {
       target,
       title,
       description,
       messageId,
-      assignee,
+      assignees,
     });
     const t = data["task"] as Record<string, unknown>;
     process.stdout.write(`Created task ${String(t["ref"])}: ${String(t["title"])}\n`);
@@ -349,7 +367,8 @@ async function main(): Promise<void> {
     if (typeof flags["status"] === "string") payload["status"] = flags["status"];
     if (typeof flags["title"] === "string") payload["title"] = flags["title"];
     if (typeof flags["description"] === "string") payload["description"] = flags["description"];
-    if (typeof flags["assignee"] === "string") payload["assignee"] = flags["assignee"];
+    const assignees = parseAssigneeFlagList(flags["assignee"]);
+    if (assignees !== undefined) payload["assignees"] = assignees;
     const data = await callApi(conn, "POST", "/api/task/update", payload);
     const t = data["task"] as Record<string, unknown>;
     process.stdout.write(`Updated task ${String(t["ref"])} -> [${String(t["status"])}]\n`);

@@ -1,13 +1,13 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import type {
-  ArtifactItem,
-  ArtifactKind,
-  ChatMessage,
-  TaskItem,
-  TaskStatus,
-  UiLanguage,
+import {
+  normalizeTaskStatus,
+  type ArtifactItem,
+  type ArtifactKind,
+  type ChatMessage,
+  type TaskItem,
+  type UiLanguage,
 } from "@shared/models";
 import type { ProcManager } from "../agents/proc-manager";
 import type { WakeRouter } from "../agents/wake-router";
@@ -276,12 +276,17 @@ export class LoopbackBridge {
           this.#send(res, 400, { ok: false, error: "Task title is required" });
           return;
         }
+        const rawAssignees = Array.isArray(body["assignees"])
+          ? (body["assignees"] as unknown[]).map(String)
+          : body["assignee"]
+            ? [String(body["assignee"])]
+            : [];
         const task = this.#store.createTask({
           channelId: channel.id,
           title,
           description: body["description"] ? String(body["description"]) : "",
           sourceMessageId: body["messageId"] ? String(body["messageId"]) : null,
-          assigneeId: body["assignee"] ? String(body["assignee"]) : null,
+          assigneeIds: rawAssignees,
           creatorId: actorId,
         });
         this.#callbacks.onTaskUpdated(task);
@@ -298,19 +303,25 @@ export class LoopbackBridge {
           this.#send(res, 404, { ok: false, error: `Task not found: ${ref}` });
           return;
         }
-        const prevAssignee = existing.assigneeId;
+        const prevSet = new Set(existing.assigneeIds);
+        const hasAssigneePatch =
+          body["assignees"] !== undefined || body["assignee"] !== undefined;
+        const rawAssignees = Array.isArray(body["assignees"])
+          ? (body["assignees"] as unknown[]).map(String)
+          : body["assignee"]
+            ? [String(body["assignee"])]
+            : [];
         const task = this.#store.updateTask({
           taskId: existing.id,
-          ...(body["status"] ? { status: String(body["status"]) as TaskStatus } : {}),
+          ...(body["status"] ? { status: normalizeTaskStatus(body["status"]) } : {}),
           ...(body["title"] ? { title: String(body["title"]) } : {}),
           ...(body["description"] !== undefined ? { description: String(body["description"]) } : {}),
-          ...(body["assignee"] !== undefined
-            ? { assigneeId: body["assignee"] ? String(body["assignee"]) : null }
-            : {}),
+          ...(hasAssigneePatch ? { assigneeIds: rawAssignees } : {}),
         });
         this.#callbacks.onTaskUpdated(task);
-        if (task.assigneeId && task.assigneeId !== prevAssignee) {
-          this.#wakeRouter.handleTaskAssigned(task, actorId);
+        const newlyAdded = task.assigneeIds.filter((id) => !prevSet.has(id));
+        if (newlyAdded.length > 0) {
+          this.#wakeRouter.handleTaskAssigned(task, actorId, newlyAdded);
         }
         this.#send(res, 200, { ok: true, task });
         return;
