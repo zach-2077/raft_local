@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
-import type {
-  AgentProfile,
-  ArtifactDetail,
-  ChatMessage,
-  LiveAgentStream,
-  LoopBreakerCard,
-  TaskItem,
-  UiLanguage,
+import {
+  resolveAgentSessionScopeKey,
+  type AgentProfile,
+  type ArtifactDetail,
+  type ChatMessage,
+  type LiveAgentStream,
+  type LoopBreakerCard,
+  type TaskItem,
+  type UiLanguage,
 } from "@shared/models";
 import type { WorkspaceStore } from "../db/store";
 import type { AgentTurnRunner } from "./host";
@@ -45,7 +46,7 @@ export class WakeRouter {
   readonly #getLanguage: () => UiLanguage;
   readonly #getReplyInThread: () => boolean;
   readonly #agentQueues = new Map<string, Promise<void>>();
-  readonly #workingByChannel = new Map<string, Set<string>>();
+  readonly #workingByChannel = new Map<string, Map<string, number>>();
   readonly #liveStreams = new Map<string, LiveAgentStream>();
   readonly #repliedTurnIds = new Set<string>();
   #streamFlushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -130,9 +131,9 @@ export class WakeRouter {
 
   getWorkingByChannel(): Record<string, string[]> {
     const out: Record<string, string[]> = {};
-    for (const [chId, set] of this.#workingByChannel.entries()) {
-      if (set.size > 0) {
-        out[chId] = [...set];
+    for (const [chId, counts] of this.#workingByChannel.entries()) {
+      if (counts.size > 0) {
+        out[chId] = [...counts.keys()];
       }
     }
     return out;
@@ -319,7 +320,16 @@ export class WakeRouter {
   }
 
   #enqueue(job: WakeJob): void {
-    const queueKey = `${job.agentId}::${job.channelId}`;
+    const agent = this.#store.getAgent(job.agentId);
+    const scopeKey = resolveAgentSessionScopeKey(
+      agent?.sessionIsolation ?? "channel",
+      {
+        channelId: job.channelId,
+        threadRootId: job.threadRootId,
+        taskId: job.taskId,
+      },
+    );
+    const queueKey = `${job.agentId}::${scopeKey}`;
     const prev = this.#agentQueues.get(queueKey) ?? Promise.resolve();
     const next = prev
       .catch(() => {})
@@ -346,10 +356,19 @@ export class WakeRouter {
       return;
     }
 
+    const scopeKey = resolveAgentSessionScopeKey(agent.sessionIsolation, {
+      channelId: channel.id,
+      threadRootId: job.threadRootId,
+      taskId: job.taskId,
+    });
+
     const turnId = `turn_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
     const bridgeFilePath = this.#runner.writeAgentBridgeFile({
       agentId: agent.id,
+      scopeKey,
       channelId: channel.id,
+      threadRootId: job.threadRootId,
+      taskId: job.taskId,
       turnId,
       bridgeUrl: this.#bridgeUrl,
       bridgeToken: this.#bridgeToken,
@@ -391,6 +410,7 @@ export class WakeRouter {
       channelId: channel.id,
       threadRootId: job.threadRootId,
       taskId: job.taskId,
+      sessionScopeKey: scopeKey,
       streamingText: "",
       activeToolTitle: "Starting turn…",
       activeToolDetail: null,
@@ -405,7 +425,10 @@ export class WakeRouter {
     try {
       const result = await this.#runner.runTurn({
         agent,
+        scopeKey,
         channelId: channel.id,
+        threadRootId: job.threadRootId,
+        taskId: job.taskId,
         prompt,
         ...(images.length > 0 ? { images } : {}),
         turnId,
@@ -472,15 +495,21 @@ export class WakeRouter {
   }
 
   #setWorking(channelId: string, agentId: string, working: boolean): void {
-    let set = this.#workingByChannel.get(channelId);
-    if (!set) {
-      set = new Set<string>();
-      this.#workingByChannel.set(channelId, set);
+    let counts = this.#workingByChannel.get(channelId);
+    if (!counts) {
+      counts = new Map<string, number>();
+      this.#workingByChannel.set(channelId, counts);
     }
+    const prev = counts.get(agentId) ?? 0;
     if (working) {
-      set.add(agentId);
+      counts.set(agentId, prev + 1);
+    } else if (prev <= 1) {
+      counts.delete(agentId);
+      if (counts.size === 0) {
+        this.#workingByChannel.delete(channelId);
+      }
     } else {
-      set.delete(agentId);
+      counts.set(agentId, prev - 1);
     }
     this.#callbacks.onWorkingChanged(this.getWorkingByChannel());
   }

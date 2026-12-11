@@ -14,6 +14,40 @@ export type ActorId = "me" | string;
 
 export type AgentRunStatus = "idle" | "working" | "stuck" | "stopped" | "error";
 
+export const SESSION_ISOLATION_LEVELS = ["none", "channel", "thread"] as const;
+
+export type SessionIsolationLevel = (typeof SESSION_ISOLATION_LEVELS)[number];
+
+export function normalizeSessionIsolation(raw: unknown): SessionIsolationLevel {
+  if (raw === "none" || raw === "channel" || raw === "thread") {
+    return raw;
+  }
+  return "channel";
+}
+
+export function resolveAgentSessionScopeKey(
+  isolation: SessionIsolationLevel,
+  context?: {
+    channelId?: string | null;
+    threadRootId?: string | null;
+    taskId?: string | null;
+  },
+): string {
+  if (isolation === "none" || !context?.channelId) {
+    return "global";
+  }
+  if (isolation === "channel") {
+    return `channel:${context.channelId}`;
+  }
+  if (context.threadRootId) {
+    return `thread:${context.channelId}:${context.threadRootId}`;
+  }
+  if (context.taskId) {
+    return `task:${context.channelId}:${context.taskId}`;
+  }
+  return `channel:${context.channelId}`;
+}
+
 export interface AgentProfile {
   id: string;
   handle: string;
@@ -25,6 +59,7 @@ export interface AgentProfile {
   reportedModel?: string | null;
   effort: string | null;
   serviceTier: string | null;
+  sessionIsolation: SessionIsolationLevel;
   cwd: string;
   systemPrompt: string;
   nativeSessionId: string | null;
@@ -265,6 +300,7 @@ export interface LiveAgentStream {
   channelId: string;
   threadRootId: string | null;
   taskId: string | null;
+  sessionScopeKey: string;
   streamingText: string;
   activeToolTitle: string | null;
   activeToolDetail: string | null;
@@ -286,10 +322,18 @@ export interface WorkspacePreferences {
   fontSize: number;
 }
 
-export interface AgentChannelSessionBinding {
-  channelId: string;
-  channelSlug: string;
-  channelKind: ChannelKind;
+export type AgentSessionScopeKind = "global" | "channel" | "thread" | "task";
+
+export interface AgentSessionBinding {
+  scopeKey: string;
+  scopeKind: AgentSessionScopeKind;
+  channelId: string | null;
+  channelSlug: string | null;
+  channelKind: ChannelKind | null;
+  threadRootId: string | null;
+  threadPreview: string | null;
+  taskId: string | null;
+  taskRef: string | null;
   nativeSessionId: string;
   updatedAt: number;
 }
@@ -312,7 +356,7 @@ export interface AgentInspectInfo {
     sizeBytes: number;
     updatedAt: number;
   }>;
-  channelSessions: AgentChannelSessionBinding[];
+  sessions: AgentSessionBinding[];
 }
 
 export interface WorkspaceSnapshot {

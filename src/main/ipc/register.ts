@@ -282,6 +282,7 @@ export function registerIpcHandlers(deps: {
         prev.modelId !== updated.modelId ||
         prev.effort !== updated.effort ||
         prev.serviceTier !== updated.serviceTier ||
+        prev.sessionIsolation !== updated.sessionIsolation ||
         prev.systemPrompt !== updated.systemPrompt)
     ) {
       reportedModelCache.delete(updated.id);
@@ -293,9 +294,9 @@ export function registerIpcHandlers(deps: {
 
   ipcMain.handle(
     "raftlocal:stopAgent",
-    async (_ev, agentId: string, channelId?: string) => {
-      await deps.host.stopAgent(agentId, channelId);
-      if (!channelId) {
+    async (_ev, agentId: string, scopeOrChannelId?: string) => {
+      await deps.host.stopAgent(agentId, scopeOrChannelId);
+      if (!scopeOrChannelId) {
         deps.procManager.stopAllForAgent(agentId);
       }
       await broadcastSnapshot();
@@ -304,8 +305,8 @@ export function registerIpcHandlers(deps: {
 
   ipcMain.handle(
     "raftlocal:resetAgentSession",
-    async (_ev, agentId: string, channelId?: string) => {
-      await deps.host.resetSession(agentId, channelId);
+    async (_ev, agentId: string, scopeOrChannelId?: string) => {
+      await deps.host.resetSession(agentId, scopeOrChannelId);
       await broadcastSnapshot();
       return deps.store.getAgent(agentId)!;
     },
@@ -365,7 +366,7 @@ export function registerIpcHandlers(deps: {
     return {
       usage,
       workspaceEntries,
-      channelSessions: deps.store.listAgentChannelSessions(agentId),
+      sessions: deps.store.listAgentSessions(agentId),
     };
   });
 

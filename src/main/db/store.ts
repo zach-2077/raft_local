@@ -13,26 +13,28 @@ import type {
   UpdateMessageInput,
   UpdateTaskInput,
 } from "@shared/ipc";
-import type {
-  ActivityFeedEntry,
-  ActorId,
-  AgentChannelSessionBinding,
-  AgentProfile,
-  AgentRunStatus,
-  ArtifactComment,
-  ArtifactDetail,
-  ArtifactItem,
-  ArtifactKind,
-  ArtifactVersionInfo,
-  ChannelInfo,
-  ChannelKind,
-  ChatMessage,
-  MessageActionCardData,
-  MessageAttachmentItem,
-  SearchHit,
-  TaskBadgeSummary,
-  TaskItem,
-  TaskStatus,
+import {
+  normalizeSessionIsolation,
+  type ActivityFeedEntry,
+  type ActorId,
+  type AgentProfile,
+  type AgentRunStatus,
+  type AgentSessionBinding,
+  type AgentSessionScopeKind,
+  type ArtifactComment,
+  type ArtifactDetail,
+  type ArtifactItem,
+  type ArtifactKind,
+  type ArtifactVersionInfo,
+  type ChannelInfo,
+  type ChannelKind,
+  type ChatMessage,
+  type MessageActionCardData,
+  type MessageAttachmentItem,
+  type SearchHit,
+  type TaskBadgeSummary,
+  type TaskItem,
+  type TaskStatus,
 } from "@shared/models";
 import { applyMigrations } from "./schema";
 import { resolveAgentCwd } from "../data-dir";
@@ -201,13 +203,14 @@ export class WorkspaceStore {
     }
     const now = Date.now();
     const avatarSeed = input.avatarSeed?.trim() || handle;
+    const sessionIsolation = normalizeSessionIsolation(input.sessionIsolation);
     this.#tx(() => {
       this.#db
         .prepare(
           `INSERT INTO agents (
             id, handle, name, avatar_seed, description, runtime_id, model_id,
-            effort, service_tier, cwd, system_prompt, status, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'idle', ?)`,
+            effort, service_tier, session_isolation, cwd, system_prompt, status, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'idle', ?)`,
         )
         .run(
           id,
@@ -219,6 +222,7 @@ export class WorkspaceStore {
           input.modelId?.trim() || null,
           input.effort?.trim() || null,
           input.serviceTier?.trim() || null,
+          sessionIsolation,
           resolvedCwd.cwd,
           (input.systemPrompt ?? "").trim(),
           now,
@@ -266,8 +270,14 @@ export class WorkspaceStore {
       nextCwd = resolvedCwd.cwd;
     }
     const nextRuntimeId = input.runtimeId ?? current.runtimeId;
+    const nextSessionIsolation =
+      input.sessionIsolation !== undefined
+        ? normalizeSessionIsolation(input.sessionIsolation)
+        : current.sessionIsolation;
     const resetBinding =
-      nextRuntimeId !== current.runtimeId || nextCwd !== current.cwd;
+      nextRuntimeId !== current.runtimeId ||
+      nextCwd !== current.cwd ||
+      nextSessionIsolation !== current.sessionIsolation;
     const nextNativeSession = resetBinding ? null : current.nativeSessionId;
     const nextAvatarSeed =
       input.avatarSeed !== undefined
@@ -288,6 +298,7 @@ export class WorkspaceStore {
             model_id = ?,
             effort = ?,
             service_tier = ?,
+            session_isolation = ?,
             cwd = ?,
             system_prompt = ?,
             native_session_id = ?
@@ -304,6 +315,7 @@ export class WorkspaceStore {
           input.serviceTier !== undefined
             ? (input.serviceTier?.trim() || null)
             : current.serviceTier,
+          nextSessionIsolation,
           nextCwd,
           input.systemPrompt !== undefined ? input.systemPrompt.trim() : current.systemPrompt,
           nextNativeSession,
@@ -312,7 +324,7 @@ export class WorkspaceStore {
 
       if (resetBinding) {
         this.#db
-          .prepare("DELETE FROM agent_channel_sessions WHERE agent_id = ?")
+          .prepare("DELETE FROM agent_sessions WHERE agent_id = ?")
           .run(current.id);
       }
 
@@ -357,13 +369,151 @@ export class WorkspaceStore {
     return this.getAgent(current.id)!;
   }
 
-  getAgentChannelSessionId(agentId: string, channelId: string): string | null {
+  getAgentSessionId(agentId: string, scopeKey: string): string | null {
     const row = this.#db
       .prepare(
-        "SELECT native_session_id FROM agent_channel_sessions WHERE agent_id = ? AND channel_id = ? LIMIT 1",
+        "SELECT native_session_id FROM agent_sessions WHERE agent_id = ? AND scope_key = ? LIMIT 1",
       )
-      .get(agentId, channelId) as { native_session_id?: string } | undefined;
+      .get(agentId, scopeKey) as { native_session_id?: string } | undefined;
     return row?.native_session_id ?? null;
+  }
+
+  setAgentSessionId(params: {
+    agentId: string;
+    scopeKey: string;
+    nativeSessionId: string | null;
+    channelId?: string | null;
+    threadRootId?: string | null;
+    taskId?: string | null;
+  }): void {
+    if (!params.nativeSessionId) {
+      this.#db
+        .prepare("DELETE FROM agent_sessions WHERE agent_id = ? AND scope_key = ?")
+        .run(params.agentId, params.scopeKey);
+      return;
+    }
+    this.#db
+      .prepare(
+        `INSERT INTO agent_sessions (
+          agent_id, scope_key, channel_id, thread_root_id, task_id, native_session_id, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(agent_id, scope_key) DO UPDATE SET
+          channel_id = excluded.channel_id,
+          thread_root_id = excluded.thread_root_id,
+          task_id = excluded.task_id,
+          native_session_id = excluded.native_session_id,
+          updated_at = excluded.updated_at`,
+      )
+      .run(
+        params.agentId,
+        params.scopeKey,
+        params.channelId ?? null,
+        params.threadRootId ?? null,
+        params.taskId ?? null,
+        params.nativeSessionId,
+        Date.now(),
+      );
+  }
+
+  listAgentSessions(agentId: string): AgentSessionBinding[] {
+    const rows = this.#db
+      .prepare(
+        `SELECT
+          s.scope_key,
+          s.channel_id,
+          c.slug AS channel_slug,
+          c.kind AS channel_kind,
+          s.thread_root_id,
+          m.body_md AS thread_body_md,
+          s.task_id,
+          t.number AS task_number,
+          s.native_session_id,
+          s.updated_at
+         FROM agent_sessions s
+         LEFT JOIN channels c ON c.id = s.channel_id
+         LEFT JOIN messages m ON m.id = s.thread_root_id
+         LEFT JOIN tasks t ON t.id = s.task_id
+         WHERE s.agent_id = ?
+         ORDER BY s.updated_at DESC`,
+      )
+      .all(agentId) as Array<{
+      scope_key: string;
+      channel_id: string | null;
+      channel_slug: string | null;
+      channel_kind: ChannelKind | null;
+      thread_root_id: string | null;
+      thread_body_md: string | null;
+      task_id: string | null;
+      task_number: number | null;
+      native_session_id: string;
+      updated_at: number;
+    }>;
+    return rows.map((r) => {
+      const scopeKey = String(r.scope_key);
+      const scopeKind: AgentSessionScopeKind =
+        scopeKey === "global"
+          ? "global"
+          : scopeKey.startsWith("thread:")
+            ? "thread"
+            : scopeKey.startsWith("task:")
+              ? "task"
+              : "channel";
+      const channelSlug = r.channel_slug != null ? String(r.channel_slug) : null;
+      const rawPreview =
+        r.thread_body_md != null
+          ? String(r.thread_body_md).replace(/\s+/g, " ").trim()
+          : "";
+      const threadPreview = rawPreview
+        ? rawPreview.length > 26
+          ? `${rawPreview.slice(0, 26)}…`
+          : rawPreview
+        : null;
+      const taskRef =
+        r.task_number != null && channelSlug
+          ? `#${channelSlug}:#${String(r.task_number)}`
+          : null;
+      return {
+        scopeKey,
+        scopeKind,
+        channelId: r.channel_id != null ? String(r.channel_id) : null,
+        channelSlug,
+        channelKind: r.channel_kind ?? null,
+        threadRootId: r.thread_root_id != null ? String(r.thread_root_id) : null,
+        threadPreview,
+        taskId: r.task_id != null ? String(r.task_id) : null,
+        taskRef,
+        nativeSessionId: String(r.native_session_id),
+        updatedAt: Number(r.updated_at),
+      };
+    });
+  }
+
+  clearAgentSessions(agentId: string, scopeOrChannelId?: string): void {
+    if (scopeOrChannelId) {
+      this.#tx(() => {
+        this.#db
+          .prepare(
+            "DELETE FROM agent_sessions WHERE agent_id = ? AND (scope_key = ? OR channel_id = ?)",
+          )
+          .run(agentId, scopeOrChannelId, scopeOrChannelId);
+        if (scopeOrChannelId === "global") {
+          this.#db
+            .prepare("UPDATE agents SET native_session_id = NULL WHERE id = ?")
+            .run(agentId);
+        }
+      });
+    } else {
+      this.#tx(() => {
+        this.#db.prepare("DELETE FROM agent_sessions WHERE agent_id = ?").run(agentId);
+        this.#db
+          .prepare("UPDATE agents SET native_session_id = NULL WHERE id = ?")
+          .run(agentId);
+      });
+    }
+  }
+
+  getAgentChannelSessionId(agentId: string, channelId: string): string | null {
+    return this.getAgentSessionId(agentId, `channel:${channelId}`);
   }
 
   setAgentChannelSessionId(
@@ -371,62 +521,19 @@ export class WorkspaceStore {
     channelId: string,
     nativeSessionId: string | null,
   ): void {
-    if (!nativeSessionId) {
-      this.#db
-        .prepare(
-          "DELETE FROM agent_channel_sessions WHERE agent_id = ? AND channel_id = ?",
-        )
-        .run(agentId, channelId);
-      return;
-    }
-    this.#db
-      .prepare(
-        `INSERT INTO agent_channel_sessions (agent_id, channel_id, native_session_id, updated_at)
-         VALUES (?, ?, ?, ?)
-         ON CONFLICT(agent_id, channel_id) DO UPDATE SET
-           native_session_id = excluded.native_session_id,
-           updated_at = excluded.updated_at`,
-      )
-      .run(agentId, channelId, nativeSessionId, Date.now());
-  }
-
-  listAgentChannelSessions(agentId: string): AgentChannelSessionBinding[] {
-    const rows = this.#db
-      .prepare(
-        `SELECT s.channel_id, c.slug, c.kind, s.native_session_id, s.updated_at
-         FROM agent_channel_sessions s
-         JOIN channels c ON c.id = s.channel_id
-         WHERE s.agent_id = ?
-         ORDER BY s.updated_at DESC`,
-      )
-      .all(agentId) as Array<{
-      channel_id: string;
-      slug: string;
-      kind: ChannelKind;
-      native_session_id: string;
-      updated_at: number;
-    }>;
-    return rows.map((r) => ({
-      channelId: String(r.channel_id),
-      channelSlug: String(r.slug),
-      channelKind: r.kind,
-      nativeSessionId: String(r.native_session_id),
-      updatedAt: Number(r.updated_at),
-    }));
+    this.setAgentSessionId({
+      agentId,
+      scopeKey: `channel:${channelId}`,
+      channelId,
+      nativeSessionId,
+    });
   }
 
   clearAgentChannelSessions(agentId: string, channelId?: string): void {
-    if (channelId) {
-      this.#db
-        .prepare(
-          "DELETE FROM agent_channel_sessions WHERE agent_id = ? AND channel_id = ?",
-        )
-        .run(agentId, channelId);
-    } else {
-      this.#db
-        .prepare("DELETE FROM agent_channel_sessions WHERE agent_id = ?")
-        .run(agentId);
-    }
+    this.clearAgentSessions(
+      agentId,
+      channelId ? `channel:${channelId}` : undefined,
+    );
   }
 
   deleteAgent(agentId: string): void {
@@ -489,6 +596,7 @@ export class WorkspaceStore {
       modelId: row["model_id"] != null ? String(row["model_id"]) : null,
       effort: row["effort"] != null ? String(row["effort"]) : null,
       serviceTier: row["service_tier"] != null ? String(row["service_tier"]) : null,
+      sessionIsolation: normalizeSessionIsolation(row["session_isolation"]),
       cwd: String(row["cwd"]),
       systemPrompt: String(row["system_prompt"] ?? ""),
       nativeSessionId:
@@ -990,6 +1098,9 @@ export class WorkspaceStore {
         .prepare("UPDATE tasks SET source_message_id = NULL WHERE source_message_id = ?")
         .run(existing.id);
       this.#db
+        .prepare("DELETE FROM agent_sessions WHERE thread_root_id = ?")
+        .run(existing.id);
+      this.#db
         .prepare("DELETE FROM messages WHERE id = ? OR thread_root_id = ?")
         .run(existing.id, existing.id);
     });
@@ -1086,7 +1197,17 @@ export class WorkspaceStore {
            ORDER BY seq ASC LIMIT ?`,
         )
         .all(channelId, opts.taskId, seen, limit) as Record<string, unknown>[];
-      return rows.map((r) => this.#mapMessage(r));
+      if (rows.length > 0) {
+        return rows.map((r) => this.#mapMessage(r));
+      }
+      const recentTaskMsgs = this.#db
+        .prepare(
+          `SELECT * FROM messages
+           WHERE channel_id = ? AND task_id = ?
+           ORDER BY seq DESC LIMIT 10`,
+        )
+        .all(channelId, opts.taskId) as Record<string, unknown>[];
+      return recentTaskMsgs.reverse().map((r) => this.#mapMessage(r));
     }
 
     if (opts?.threadRootId) {
@@ -1274,6 +1395,7 @@ export class WorkspaceStore {
     const current = this.getTask(idOrRef);
     if (!current) return;
     this.#tx(() => {
+      this.#db.prepare("DELETE FROM agent_sessions WHERE task_id = ?").run(current.id);
       this.#db.prepare("DELETE FROM messages WHERE task_id = ?").run(current.id);
       this.#db.prepare("DELETE FROM tasks WHERE id = ?").run(current.id);
     });

@@ -14,6 +14,7 @@ import type {
   RuntimeAvailability,
   RuntimeModelCatalog,
   SearchHit,
+  SessionIsolationLevel,
   TaskItem,
   TaskStatus,
   WorkspacePreferences,
@@ -29,6 +30,7 @@ export interface CreateAgentInput {
   modelId?: string | null;
   effort?: string | null;
   serviceTier?: string | null;
+  sessionIsolation?: SessionIsolationLevel;
   cwd?: string;
   systemPrompt?: string;
 }
@@ -43,6 +45,7 @@ export interface UpdateAgentInput {
   modelId?: string | null;
   effort?: string | null;
   serviceTier?: string | null;
+  sessionIsolation?: SessionIsolationLevel;
   cwd?: string;
   systemPrompt?: string;
 }
@@ -148,8 +151,8 @@ export interface RaftLocalApi {
 
   createAgent(input: CreateAgentInput): Promise<AgentProfile>;
   updateAgent(input: UpdateAgentInput): Promise<AgentProfile>;
-  stopAgent(agentId: string, channelId?: string): Promise<void>;
-  resetAgentSession(agentId: string, channelId?: string): Promise<AgentProfile>;
+  stopAgent(agentId: string, scopeOrChannelId?: string): Promise<void>;
+  resetAgentSession(agentId: string, scopeOrChannelId?: string): Promise<AgentProfile>;
   deleteAgent(agentId: string): Promise<void>;
   archiveAgent(agentId: string): Promise<void>;
   getAgentSteps(agentId: string): Promise<AgentActivityStep[]>;

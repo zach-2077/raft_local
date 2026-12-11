@@ -25,12 +25,14 @@ import {
   type Unsubscribe,
 } from "@botiverse/oar";
 import {
+  resolveAgentSessionScopeKey,
   SUPPORTED_RUNTIME_IDS,
   type AgentActivityStep,
   type AgentProfile,
   type AgentRunStatus,
   type RuntimeAvailability,
   type RuntimeModelCatalog,
+  type SessionIsolationLevel,
 } from "@shared/models";
 import type { WorkspaceStore } from "../db/store";
 import { expandTildePath } from "../data-dir";
@@ -44,7 +46,10 @@ export interface TurnStreamDelta {
 
 export interface TurnRunRequest {
   agent: AgentProfile;
+  scopeKey?: string;
   channelId?: string;
+  threadRootId?: string | null;
+  taskId?: string | null;
   prompt: string;
   images?: Array<{ path: string; mediaType?: string }>;
   turnId: string;
@@ -66,16 +71,19 @@ export interface AgentTurnRunner {
   listModels(runtimeId: string, cwd?: string): Promise<RuntimeModelCatalog>;
   writeAgentBridgeFile(params: {
     agentId: string;
+    scopeKey?: string;
     channelId?: string;
+    threadRootId?: string | null;
+    taskId?: string | null;
     turnId: string | null;
     bridgeUrl: string;
     bridgeToken: string;
   }): string;
   runTurn(req: TurnRunRequest): Promise<TurnRunResult>;
-  stopAgent(agentId: string, channelId?: string): Promise<void>;
+  stopAgent(agentId: string, scopeOrChannelId?: string): Promise<void>;
   reconfigureAgent(agentId: string): Promise<void>;
   removeAgent(agentId: string): Promise<void>;
-  resetSession(agentId: string, channelId?: string): Promise<void>;
+  resetSession(agentId: string, scopeOrChannelId?: string): Promise<void>;
   disposeAll(): Promise<void>;
 }
 
@@ -87,12 +95,14 @@ export interface AgentHostCallbacks {
 interface LiveSession {
   key: string;
   agentId: string;
+  scopeKey: string;
   channelId: string | null;
   session: Session;
   runtimeId: string;
   modelId: string | null;
   effort: string | null;
   serviceTier: string | null;
+  sessionIsolation: SessionIsolationLevel;
   cwd: string;
   observer: AgentObserver;
   unsubscribeEvents: Unsubscribe;
@@ -302,8 +312,25 @@ export class OarAgentHost implements AgentTurnRunner {
     }
   }
 
-  #sessionKey(agentId: string, channelId?: string | null): string {
-    return channelId ? `${agentId}::${channelId}` : agentId;
+  #sessionKey(agentId: string, scopeKey: string): string {
+    return `${agentId}::${scopeKey}`;
+  }
+
+  #resolveScopeKey(
+    agent: AgentProfile,
+    params: {
+      scopeKey?: string;
+      channelId?: string | null;
+      threadRootId?: string | null;
+      taskId?: string | null;
+    },
+  ): string {
+    if (params.scopeKey) return params.scopeKey;
+    return resolveAgentSessionScopeKey(agent.sessionIsolation, {
+      channelId: params.channelId,
+      threadRootId: params.threadRootId,
+      taskId: params.taskId,
+    });
   }
 
   #liveEntriesForAgent(agentId: string): LiveSession[] {
@@ -317,16 +344,32 @@ export class OarAgentHost implements AgentTurnRunner {
     return out;
   }
 
+  #matchingLiveSessions(agentId: string, scopeOrChannelId?: string): LiveSession[] {
+    const all = this.#liveEntriesForAgent(agentId);
+    if (!scopeOrChannelId) return all;
+    return all.filter(
+      (live) =>
+        live.scopeKey === scopeOrChannelId ||
+        live.channelId === scopeOrChannelId ||
+        live.scopeKey === `channel:${scopeOrChannelId}`,
+    );
+  }
+
   writeAgentBridgeFile(params: {
     agentId: string;
+    scopeKey?: string;
     channelId?: string;
+    threadRootId?: string | null;
+    taskId?: string | null;
     turnId: string | null;
     bridgeUrl: string;
     bridgeToken: string;
   }): string {
-    const fileName = params.channelId
-      ? `${params.agentId}__${params.channelId}.bridge.json`
-      : `${params.agentId}.bridge.json`;
+    const effectiveScope =
+      params.scopeKey ??
+      (params.channelId ? `channel:${params.channelId}` : "global");
+    const safeScope = effectiveScope.replace(/[^a-zA-Z0-9_-]+/g, "_");
+    const fileName = `${params.agentId}__${safeScope}.bridge.json`;
     const bridgePath = join(this.#sessionsDir, fileName);
     writeFileSync(
       bridgePath,
@@ -335,7 +378,10 @@ export class OarAgentHost implements AgentTurnRunner {
           url: params.bridgeUrl,
           token: params.bridgeToken,
           agentId: params.agentId,
+          scopeKey: effectiveScope,
           channelId: params.channelId ?? null,
+          threadRootId: params.threadRootId ?? null,
+          taskId: params.taskId ?? null,
           turnId: params.turnId,
         },
         null,
@@ -351,30 +397,36 @@ export class OarAgentHost implements AgentTurnRunner {
       return { text: "", aborted: true, error: "Host is shutting down" };
     }
 
+    const freshAgent = this.#store.getAgent(req.agent.id) ?? req.agent;
+    const scopeKey = this.#resolveScopeKey(freshAgent, req);
+
     const bridgePath = this.writeAgentBridgeFile({
-      agentId: req.agent.id,
+      agentId: freshAgent.id,
+      scopeKey,
       ...(req.channelId ? { channelId: req.channelId } : {}),
+      threadRootId: req.threadRootId ?? null,
+      taskId: req.taskId ?? null,
       turnId: req.turnId,
       bridgeUrl: req.bridgeUrl,
       bridgeToken: req.bridgeToken,
     });
 
     this.#activeTurnsByAgent.set(
-      req.agent.id,
-      (this.#activeTurnsByAgent.get(req.agent.id) ?? 0) + 1,
+      freshAgent.id,
+      (this.#activeTurnsByAgent.get(freshAgent.id) ?? 0) + 1,
     );
-    this.#updateStatus(req.agent.id, "working", null);
+    this.#updateStatus(freshAgent.id, "working", null);
     this.#recordStep({
-      agentId: req.agent.id,
+      agentId: freshAgent.id,
       kind: "turn_start",
       title: "Turn started",
-      detail: `turn=${req.turnId.slice(0, 8)}${req.channelId ? ` channel=${req.channelId}` : ""} runtime=${req.agent.runtimeId}`,
+      detail: `turn=${req.turnId.slice(0, 8)} scope=${scopeKey} runtime=${freshAgent.runtimeId}`,
     });
 
     let attachedLive: LiveSession | null = null;
     let turnError: string | null = null;
     try {
-      const live = await this.#ensureSession(req, bridgePath);
+      const live = await this.#ensureSession(req, freshAgent, scopeKey, bridgePath);
       attachedLive = live;
       await awaitIdle(live.session);
       live.activeTurnListener = req.onStreamDelta;
@@ -466,8 +518,11 @@ export class OarAgentHost implements AgentTurnRunner {
       }
       // Clear turnId after completion while keeping agent CLI access valid
       this.writeAgentBridgeFile({
-        agentId: req.agent.id,
+        agentId: freshAgent.id,
+        scopeKey,
         ...(req.channelId ? { channelId: req.channelId } : {}),
+        threadRootId: req.threadRootId ?? null,
+        taskId: req.taskId ?? null,
         turnId: null,
         bridgeUrl: req.bridgeUrl,
         bridgeToken: req.bridgeToken,
@@ -475,12 +530,8 @@ export class OarAgentHost implements AgentTurnRunner {
     }
   }
 
-  async stopAgent(agentId: string, channelId?: string): Promise<void> {
-    const targets = channelId
-      ? [this.#live.get(this.#sessionKey(agentId, channelId))].filter(
-          (x): x is LiveSession => Boolean(x),
-        )
-      : this.#liveEntriesForAgent(agentId);
+  async stopAgent(agentId: string, scopeOrChannelId?: string): Promise<void> {
+    const targets = this.#matchingLiveSessions(agentId, scopeOrChannelId);
 
     for (const live of targets) {
       try {
@@ -491,7 +542,7 @@ export class OarAgentHost implements AgentTurnRunner {
       await this.#disposeLive(live);
     }
 
-    if (!channelId || (this.#activeTurnsByAgent.get(agentId) ?? 0) === 0) {
+    if (!scopeOrChannelId || (this.#activeTurnsByAgent.get(agentId) ?? 0) === 0) {
       this.#activeTurnsByAgent.delete(agentId);
       this.#updateStatus(agentId, "stopped", null);
     }
@@ -537,13 +588,12 @@ export class OarAgentHost implements AgentTurnRunner {
     }
   }
 
-  async resetSession(agentId: string, channelId?: string): Promise<void> {
-    if (channelId) {
-      const live = this.#live.get(this.#sessionKey(agentId, channelId));
-      if (live) {
+  async resetSession(agentId: string, scopeOrChannelId?: string): Promise<void> {
+    if (scopeOrChannelId) {
+      for (const live of this.#matchingLiveSessions(agentId, scopeOrChannelId)) {
         await this.#disposeLive(live);
       }
-      this.#store.clearAgentChannelSessions(agentId, channelId);
+      this.#store.clearAgentSessions(agentId, scopeOrChannelId);
       const updated = this.#store.getAgent(agentId);
       if (updated) {
         this.#callbacks.onAgentUpdated(updated);
@@ -551,8 +601,8 @@ export class OarAgentHost implements AgentTurnRunner {
       this.#recordStep({
         agentId,
         kind: "turn_end",
-        title: "Channel session reset",
-        detail: `Cleared session binding for channel=${channelId}`,
+        title: "Scoped session reset",
+        detail: `Cleared session binding for scope=${scopeOrChannelId}`,
       });
       return;
     }
@@ -560,7 +610,7 @@ export class OarAgentHost implements AgentTurnRunner {
     for (const live of this.#liveEntriesForAgent(agentId)) {
       await this.#disposeLive(live);
     }
-    this.#store.clearAgentChannelSessions(agentId);
+    this.#store.clearAgentSessions(agentId);
     const updated = this.#store.setAgentRuntimeState(agentId, {
       nativeSessionId: null,
       status: "idle",
@@ -571,7 +621,7 @@ export class OarAgentHost implements AgentTurnRunner {
       agentId,
       kind: "turn_end",
       title: "Session reset",
-      detail: "Cleared all channel runtime session bindings",
+      detail: "Cleared all runtime session bindings",
     });
   }
 
@@ -582,10 +632,14 @@ export class OarAgentHost implements AgentTurnRunner {
     );
   }
 
-  async #ensureSession(req: TurnRunRequest, bridgePath: string): Promise<LiveSession> {
-    const freshAgent = this.#store.getAgent(req.agent.id) ?? req.agent;
-    const channelId = req.channelId ?? null;
-    const sessionKey = this.#sessionKey(freshAgent.id, channelId);
+  async #ensureSession(
+    req: TurnRunRequest,
+    freshAgent: AgentProfile,
+    scopeKey: string,
+    bridgePath: string,
+  ): Promise<LiveSession> {
+    const channelId = scopeKey === "global" ? null : (req.channelId ?? null);
+    const sessionKey = this.#sessionKey(freshAgent.id, scopeKey);
     const existing = this.#live.get(sessionKey);
     if (
       existing &&
@@ -593,6 +647,7 @@ export class OarAgentHost implements AgentTurnRunner {
       existing.modelId === freshAgent.modelId &&
       existing.effort === freshAgent.effort &&
       existing.serviceTier === freshAgent.serviceTier &&
+      existing.sessionIsolation === freshAgent.sessionIsolation &&
       existing.cwd === freshAgent.cwd
     ) {
       return existing;
@@ -611,9 +666,23 @@ export class OarAgentHost implements AgentTurnRunner {
       mkdirSync(freshAgent.cwd, { recursive: true });
     }
     const channelObj = channelId ? this.#store.getChannel(channelId) : null;
-    const sessionLabel = channelObj
-      ? `RaftLocal @${freshAgent.handle} (${channelObj.kind === "dm" ? "DM" : `#${channelObj.slug}`})`
-      : `RaftLocal @${freshAgent.handle}`;
+    const channelPrefix = channelObj
+      ? channelObj.kind === "dm"
+        ? "DM"
+        : `#${channelObj.slug}`
+      : "";
+    let sessionLabel = `RaftLocal @${freshAgent.handle}`;
+    if (scopeKey === "global") {
+      sessionLabel = `RaftLocal @${freshAgent.handle} (Global)`;
+    } else if (scopeKey.startsWith("thread:") && req.threadRootId) {
+      sessionLabel = `RaftLocal @${freshAgent.handle} (${channelPrefix} thread ${req.threadRootId.slice(0, 8)})`;
+    } else if (scopeKey.startsWith("task:") && req.taskId) {
+      const task = this.#store.getTask(req.taskId);
+      sessionLabel = `RaftLocal @${freshAgent.handle} (${task ? task.ref : `${channelPrefix} task`})`;
+    } else if (channelPrefix) {
+      sessionLabel = `RaftLocal @${freshAgent.handle} (${channelPrefix})`;
+    }
+
     const baseOpts: SessionOptions = {
       cwd: freshAgent.cwd,
       ...(freshAgent.modelId && freshAgent.modelId !== "default"
@@ -650,9 +719,9 @@ export class OarAgentHost implements AgentTurnRunner {
         : {}),
     };
 
-    const resumeId = channelId
-      ? this.#store.getAgentChannelSessionId(freshAgent.id, channelId)
-      : freshAgent.nativeSessionId;
+    const resumeId =
+      this.#store.getAgentSessionId(freshAgent.id, scopeKey) ??
+      (scopeKey === "global" ? freshAgent.nativeSessionId : null);
 
     let session: Session;
     if (resumeId) {
@@ -669,9 +738,14 @@ export class OarAgentHost implements AgentTurnRunner {
       session = await runtime.session(installation, baseOpts);
     }
 
-    if (channelId) {
-      this.#store.setAgentChannelSessionId(freshAgent.id, channelId, session.id);
-    }
+    this.#store.setAgentSessionId({
+      agentId: freshAgent.id,
+      scopeKey,
+      nativeSessionId: session.id,
+      channelId,
+      threadRootId: scopeKey.startsWith("thread:") ? (req.threadRootId ?? null) : null,
+      taskId: scopeKey.startsWith("task:") ? (req.taskId ?? null) : null,
+    });
     const updated = this.#store.setAgentRuntimeState(freshAgent.id, {
       nativeSessionId: session.id,
       status: "working",
@@ -679,7 +753,7 @@ export class OarAgentHost implements AgentTurnRunner {
     });
     this.#callbacks.onAgentUpdated(updated);
 
-    const live = this.#attachSession(freshAgent, channelId, sessionKey, session);
+    const live = this.#attachSession(freshAgent, scopeKey, channelId, sessionKey, session);
     return live;
   }
 
@@ -698,6 +772,7 @@ export class OarAgentHost implements AgentTurnRunner {
 
   #attachSession(
     agent: AgentProfile,
+    scopeKey: string,
     channelId: string | null,
     sessionKey: string,
     session: Session,
@@ -802,12 +877,14 @@ export class OarAgentHost implements AgentTurnRunner {
     const live: LiveSession = {
       key: sessionKey,
       agentId,
+      scopeKey,
       channelId,
       session,
       runtimeId,
       modelId: agent.modelId,
       effort: agent.effort,
       serviceTier: agent.serviceTier,
+      sessionIsolation: agent.sessionIsolation,
       cwd: agent.cwd,
       observer,
       unsubscribeEvents,

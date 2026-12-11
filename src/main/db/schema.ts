@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 export function applyMigrations(db: DatabaseSync): void {
   db.exec(`
@@ -27,6 +27,7 @@ export function applyMigrations(db: DatabaseSync): void {
           model_id TEXT,
           effort TEXT,
           service_tier TEXT,
+          session_isolation TEXT NOT NULL DEFAULT 'channel' CHECK (session_isolation IN ('none', 'channel', 'thread')),
           cwd TEXT NOT NULL,
           system_prompt TEXT NOT NULL DEFAULT '',
           native_session_id TEXT,
@@ -156,13 +157,18 @@ export function applyMigrations(db: DatabaseSync): void {
           created_at INTEGER NOT NULL
         );
 
-        CREATE TABLE IF NOT EXISTS agent_channel_sessions (
+        CREATE TABLE IF NOT EXISTS agent_sessions (
           agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
-          channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+          scope_key TEXT NOT NULL,
+          channel_id TEXT REFERENCES channels(id) ON DELETE CASCADE,
+          thread_root_id TEXT,
+          task_id TEXT,
           native_session_id TEXT NOT NULL,
           updated_at INTEGER NOT NULL,
-          PRIMARY KEY (agent_id, channel_id)
+          PRIMARY KEY (agent_id, scope_key)
         );
+
+        CREATE INDEX IF NOT EXISTS idx_agent_sessions_channel ON agent_sessions(channel_id);
 
         PRAGMA user_version = ${SCHEMA_VERSION};
       `);
@@ -225,6 +231,50 @@ export function applyMigrations(db: DatabaseSync): void {
           updated_at INTEGER NOT NULL,
           PRIMARY KEY (agent_id, channel_id)
         );
+        PRAGMA user_version = 4;
+      `);
+      db.exec("COMMIT");
+      currentVersion = 4;
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  if (currentVersion === 4) {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      db.exec(`
+        ALTER TABLE agents ADD COLUMN session_isolation TEXT NOT NULL DEFAULT 'channel';
+
+        CREATE TABLE IF NOT EXISTS agent_sessions (
+          agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+          scope_key TEXT NOT NULL,
+          channel_id TEXT REFERENCES channels(id) ON DELETE CASCADE,
+          thread_root_id TEXT,
+          task_id TEXT,
+          native_session_id TEXT NOT NULL,
+          updated_at INTEGER NOT NULL,
+          PRIMARY KEY (agent_id, scope_key)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_agent_sessions_channel ON agent_sessions(channel_id);
+
+        INSERT OR REPLACE INTO agent_sessions (
+          agent_id, scope_key, channel_id, thread_root_id, task_id, native_session_id, updated_at
+        )
+        SELECT
+          agent_id,
+          'channel:' || channel_id,
+          channel_id,
+          NULL,
+          NULL,
+          native_session_id,
+          updated_at
+        FROM agent_channel_sessions;
+
+        DROP TABLE IF EXISTS agent_channel_sessions;
+
         PRAGMA user_version = ${SCHEMA_VERSION};
       `);
       db.exec("COMMIT");

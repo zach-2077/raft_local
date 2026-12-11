@@ -17,10 +17,10 @@ const api: RaftLocalApi = {
 
   createAgent: (input) => ipcRenderer.invoke("raftlocal:createAgent", input),
   updateAgent: (input) => ipcRenderer.invoke("raftlocal:updateAgent", input),
-  stopAgent: (agentId, channelId) =>
-    ipcRenderer.invoke("raftlocal:stopAgent", agentId, channelId),
-  resetAgentSession: (agentId, channelId) =>
-    ipcRenderer.invoke("raftlocal:resetAgentSession", agentId, channelId),
+  stopAgent: (agentId, scopeOrChannelId) =>
+    ipcRenderer.invoke("raftlocal:stopAgent", agentId, scopeOrChannelId),
+  resetAgentSession: (agentId, scopeOrChannelId) =>
+    ipcRenderer.invoke("raftlocal:resetAgentSession", agentId, scopeOrChannelId),
   deleteAgent: (agentId) => ipcRenderer.invoke("raftlocal:deleteAgent", agentId),
   archiveAgent: (agentId) => ipcRenderer.invoke("raftlocal:archiveAgent", agentId),
   getAgentSteps: (agentId) => ipcRenderer.invoke("raftlocal:getAgentSteps", agentId),
