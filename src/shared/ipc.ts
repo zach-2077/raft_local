@@ -11,7 +11,10 @@ import type {
   LiveAgentStream,
   ManagedProcInfo,
   MessageAttachmentItem,
+  RuntimeAuthStatusInfo,
   RuntimeAvailability,
+  RuntimeLoginProgressEvent,
+  RuntimeLoginResultInfo,
   RuntimeModelCatalog,
   SearchHit,
   SessionIsolationLevel,
@@ -134,6 +137,7 @@ export type WorkspacePushEvent =
   | { type: "task_updated"; task: TaskItem }
   | { type: "artifact_updated"; artifact: ArtifactItem }
   | { type: "procs_updated"; procs: ManagedProcInfo[] }
+  | { type: "runtime_login_progress"; progress: RuntimeLoginProgressEvent }
   | {
       type: "navigate_channel";
       channelId: string;
@@ -145,6 +149,12 @@ export interface RaftLocalApi {
   getSnapshot(): Promise<WorkspaceSnapshot>;
   refreshRuntimes(): Promise<RuntimeAvailability[]>;
   listRuntimeModels(runtimeId: string, cwd?: string): Promise<RuntimeModelCatalog>;
+  getRuntimeAuthStatus(runtimeId: string): Promise<RuntimeAuthStatusInfo>;
+  loginRuntime(runtimeId: string): Promise<RuntimeLoginResultInfo>;
+  submitRuntimeLoginInput(runtimeId: string, value: string): Promise<void>;
+  cancelRuntimeLogin(runtimeId: string): Promise<void>;
+  logoutRuntime(runtimeId: string): Promise<RuntimeAuthStatusInfo>;
+  openExternalUrl(url: string): Promise<void>;
   pickDirectory(): Promise<string | null>;
 
   saveAttachment(input: SaveAttachmentInput): Promise<MessageAttachmentItem>;

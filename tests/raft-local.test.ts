@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
+import { createRuntimeRegistry, type Runtime } from "@botiverse/oar";
 import { OarAgentHost, type AgentTurnRunner, type TurnRunRequest, type TurnRunResult } from "../src/main/agents/host";
 import { JsonlSessionStore } from "../src/main/sessions/jsonl-store";
 import { ProcManager } from "../src/main/agents/proc-manager";
@@ -653,40 +654,46 @@ describe("RaftLocal core storage, wake router, and CLI bridge", () => {
     expect(procManager.list()[0]?.status).toBe("stopped");
   });
 
-  it("probes local OAR runtimes installed on this machine", async () => {
-    const { dir, store } = createTempWorkspace();
-    const jsonl = new JsonlSessionStore(join(dir, "sessions"));
-    const host = new OarAgentHost({
-      store,
-      jsonl,
-      sessionsDir: join(dir, "sessions"),
-      callbacks: {
-        onAgentUpdated: () => {},
-        onAgentStep: () => {},
-      },
-    });
-    cleanups.push(() => host.disposeAll());
+  it(
+    "probes local OAR runtimes installed on this machine",
+    async () => {
+      const { dir, store } = createTempWorkspace();
+      const jsonl = new JsonlSessionStore(join(dir, "sessions"));
+      const host = new OarAgentHost({
+        store,
+        jsonl,
+        sessionsDir: join(dir, "sessions"),
+        callbacks: {
+          onAgentUpdated: () => {},
+          onAgentStep: () => {},
+        },
+      });
+      cleanups.push(() => host.disposeAll());
 
-    const runtimes = await host.listRuntimes();
-    expect(runtimes.map((r) => r.id)).toEqual([
-      "claude",
-      "cursor",
-      "grok",
-      "codex",
-      "antigravity",
-      "pi",
-    ]);
+      const runtimes = await host.listRuntimes();
+      expect(runtimes.map((r) => r.id)).toEqual([
+        "claude",
+        "cursor",
+        "grok",
+        "codex",
+        "antigravity",
+        "pi",
+      ]);
 
-    const claudeCatalog = await host.listModels("claude");
-    expect(["ok", "unauthenticated", "unavailable"]).toContain(claudeCatalog.status);
-
-    const grokCatalog = await host.listModels("grok");
-    expect(["ok", "unauthenticated", "unavailable"]).toContain(grokCatalog.status);
-
-    const piCatalog = await host.listModels("pi");
-    expect(piCatalog.status).toBe("ok");
-    expect(piCatalog.models.length).toBeGreaterThan(0);
-  });
+      const [claudeCatalog, cursorCatalog, grokCatalog, piCatalog] = await Promise.all([
+        host.listModels("claude"),
+        host.listModels("cursor"),
+        host.listModels("grok"),
+        host.listModels("pi"),
+      ]);
+      expect(["ok", "unauthenticated", "unavailable"]).toContain(claudeCatalog.status);
+      expect(["ok", "unauthenticated", "unavailable"]).toContain(cursorCatalog.status);
+      expect(["ok", "unauthenticated", "unavailable"]).toContain(grokCatalog.status);
+      expect(piCatalog.status).toBe("ok");
+      expect(piCatalog.models.length).toBeGreaterThan(0);
+    },
+    20_000,
+  );
 
   it("streams live text/tool deltas, forwards image attachments to turns, and supports channel/message/artifact lifecycle", async () => {
     const { dir, store } = createTempWorkspace();
@@ -2110,5 +2117,139 @@ describe("RaftLocal core storage, wake router, and CLI bridge", () => {
     expect(
       migratedV7Store.getAgentSessionId("ag_dev", "thread:ch_general:msg_task_orphan"),
     ).toBe("sess_legacy_task");
+  });
+
+  it("handles in-app runtime sign-in, prompt input, deduplication, cancellation, and logout", async () => {
+    const { dir, store } = createTempWorkspace();
+    const jsonl = new JsonlSessionStore(join(dir, "sessions"));
+
+    let loggedIn = false;
+    let requireCodePrompt = true;
+
+    const fakeCursorRuntime = {
+      id: "cursor",
+      installation: async () => ({
+        kind: "available" as const,
+        via: "bundled" as const,
+        version: "1.5.3",
+      }),
+      authStatus: async () =>
+        loggedIn
+          ? {
+              kind: "logged_in" as const,
+              source: "Cursor.auth.status",
+              account: { email: "dev@example.com", plan: "Pro" },
+            }
+          : {
+              kind: "logged_out" as const,
+              source: "Cursor.auth.status",
+              detail: "Sign in to Cursor SDK",
+            },
+      login: async (_inst, interaction) => {
+        interaction.onEvent({
+          kind: "auth_url",
+          url: "https://cursor.com/login/pkce-test",
+          instructions: "Complete sign-in in browser",
+        });
+        if (requireCodePrompt) {
+          const code = await interaction.prompt({
+            kind: "manual_code",
+            message: "Paste verification code",
+            placeholder: "123456",
+          });
+          if (code !== "OK-CODE") {
+            return { kind: "failed" as const, reason: "rejected" as const, detail: "Bad code" };
+          }
+        } else {
+          if (interaction.signal?.aborted) {
+            throw new Error("aborted");
+          }
+          await new Promise<void>((_resolve, reject) => {
+            interaction.signal?.addEventListener(
+              "abort",
+              () => reject(new Error("aborted")),
+              { once: true },
+            );
+          });
+        }
+        loggedIn = true;
+        return {
+          kind: "logged_in" as const,
+          account: { email: "dev@example.com", plan: "Pro" },
+        };
+      },
+      logout: async () => {
+        loggedIn = false;
+        return { kind: "logged_out" as const };
+      },
+    } as unknown as Runtime;
+
+    const host = new OarAgentHost({
+      store,
+      jsonl,
+      sessionsDir: join(dir, "sessions"),
+      registry: createRuntimeRegistry([fakeCursorRuntime]),
+      callbacks: {
+        onAgentUpdated: () => {},
+        onAgentStep: () => {},
+      },
+    });
+    cleanups.push(() => host.disposeAll());
+
+    const rts = await host.listRuntimes();
+    expect(rts).toHaveLength(1);
+    expect(rts[0]?.id).toBe("cursor");
+    expect(rts[0]?.canLogin).toBe(true);
+
+    const beforeAuth = await host.getRuntimeAuthStatus("cursor");
+    expect(beforeAuth.state).toBe("logged_out");
+    expect(beforeAuth.canLogin).toBe(true);
+    expect(beforeAuth.canLogout).toBe(true);
+
+    const autoOpenedUrls: string[] = [];
+    const progressSnapshots: string[] = [];
+
+    const loginPromise1 = host.loginRuntime("cursor", {
+      onAutoOpenUrl: (u) => autoOpenedUrls.push(u),
+      onProgress: (p) => {
+        if (p.promptMessage) {
+          progressSnapshots.push(`prompt:${p.promptMessage}`);
+          host.submitRuntimeLoginInput("cursor", "OK-CODE");
+        } else if (p.authUrl) {
+          progressSnapshots.push(`url:${p.authUrl}`);
+        }
+      },
+    });
+    // Concurrent call shares the same active login without opening a second browser tab
+    const loginPromise2 = host.loginRuntime("cursor", {
+      onAutoOpenUrl: (u) => autoOpenedUrls.push(u),
+    });
+
+    const [res1, res2] = await Promise.all([loginPromise1, loginPromise2]);
+    expect(res1.status).toBe("logged_in");
+    expect(res1.accountLabel).toBe("dev@example.com (Pro)");
+    expect(res2.status).toBe("logged_in");
+    expect(autoOpenedUrls).toEqual(["https://cursor.com/login/pkce-test"]);
+    expect(progressSnapshots).toContain("url:https://cursor.com/login/pkce-test");
+    expect(progressSnapshots).toContain("prompt:Paste verification code");
+
+    const afterAuth = await host.getRuntimeAuthStatus("cursor");
+    expect(afterAuth.state).toBe("logged_in");
+    expect(afterAuth.accountLabel).toBe("dev@example.com (Pro)");
+
+    const loggedOut = await host.logoutRuntime("cursor");
+    expect(loggedOut.state).toBe("logged_out");
+
+    // Verify cancellation aborts in-flight login cleanly
+    requireCodePrompt = false;
+    const cancelPromise = host.loginRuntime("cursor", {
+      onProgress: (p) => {
+        if (p.authUrl) {
+          host.cancelRuntimeLogin("cursor");
+        }
+      },
+    });
+    const cancelledRes = await cancelPromise;
+    expect(cancelledRes.status).toBe("cancelled");
   });
 });

@@ -264,8 +264,34 @@ export interface RuntimeAvailability {
   label: string;
   available: boolean;
   detail: string;
+  canLogin?: boolean;
   iconLight?: string;
   iconDark?: string;
+}
+
+export interface RuntimeAuthStatusInfo {
+  runtimeId: string;
+  canLogin: boolean;
+  canLogout: boolean;
+  state: "logged_in" | "logged_out" | "unknown" | "unavailable";
+  accountLabel: string | null;
+  detail: string | null;
+}
+
+export interface RuntimeLoginResultInfo {
+  runtimeId: string;
+  status: "logged_in" | "cancelled" | "failed" | "unsupported";
+  accountLabel: string | null;
+  detail: string | null;
+}
+
+export interface RuntimeLoginProgressEvent {
+  runtimeId: string;
+  authUrl: string | null;
+  userCode: string | null;
+  instructions: string | null;
+  promptMessage: string | null;
+  promptPlaceholder: string | null;
 }
 
 export interface RuntimeModelOption {

@@ -19,6 +19,9 @@ import {
   toolActionLabel,
   toolResultText,
   type AgentObserver,
+  type LoginAccount,
+  type ProviderLoginEvent,
+  type ProviderLoginPrompt,
   type Runtime,
   type RuntimeRegistry,
   type Session,
@@ -31,7 +34,10 @@ import {
   type AgentActivityStep,
   type AgentProfile,
   type AgentRunStatus,
+  type RuntimeAuthStatusInfo,
   type RuntimeAvailability,
+  type RuntimeLoginProgressEvent,
+  type RuntimeLoginResultInfo,
   type RuntimeModelCatalog,
   type SessionIsolationLevel,
 } from "@shared/models";
@@ -70,6 +76,17 @@ export interface TurnRunResult {
 export interface AgentTurnRunner {
   listRuntimes(): Promise<RuntimeAvailability[]>;
   listModels(runtimeId: string, cwd?: string): Promise<RuntimeModelCatalog>;
+  getRuntimeAuthStatus?(runtimeId: string): Promise<RuntimeAuthStatusInfo>;
+  loginRuntime?(
+    runtimeId: string,
+    hooks?: {
+      onProgress?: (progress: RuntimeLoginProgressEvent) => void;
+      onAutoOpenUrl?: (url: string) => void;
+    },
+  ): Promise<RuntimeLoginResultInfo>;
+  submitRuntimeLoginInput?(runtimeId: string, value: string): void;
+  cancelRuntimeLogin?(runtimeId: string): void;
+  logoutRuntime?(runtimeId: string): Promise<RuntimeAuthStatusInfo>;
   writeAgentBridgeFile(params: {
     agentId: string;
     scopeKey?: string;
@@ -130,6 +147,24 @@ function buildSupportedRegistry(): RuntimeRegistry {
   return createRuntimeRegistry(runtimes);
 }
 
+function formatLoginAccount(account?: LoginAccount): string | null {
+  if (!account) return null;
+  if (account.email && account.plan) return `${account.email} (${account.plan})`;
+  if (account.email) return account.email;
+  if (account.plan) return account.plan;
+  if (account.method) return account.method;
+  return account.credential ?? null;
+}
+
+interface ActiveRuntimeLogin {
+  controller: AbortController;
+  promise: Promise<RuntimeLoginResultInfo>;
+  progress: RuntimeLoginProgressEvent;
+  listeners: Set<(progress: RuntimeLoginProgressEvent) => void>;
+  resolvePrompt: ((value: string) => void) | null;
+  rejectPrompt: ((reason: Error) => void) | null;
+}
+
 export class OarAgentHost implements AgentTurnRunner {
   readonly #store: WorkspaceStore;
   readonly #jsonl: JsonlSessionStore;
@@ -138,6 +173,7 @@ export class OarAgentHost implements AgentTurnRunner {
   readonly #registry: RuntimeRegistry;
   readonly #live = new Map<string, LiveSession>();
   readonly #activeTurnsByAgent = new Map<string, number>();
+  readonly #activeLogins = new Map<string, ActiveRuntimeLogin>();
   #closing = false;
 
   constructor(params: {
@@ -145,12 +181,13 @@ export class OarAgentHost implements AgentTurnRunner {
     jsonl: JsonlSessionStore;
     sessionsDir: string;
     callbacks: AgentHostCallbacks;
+    registry?: RuntimeRegistry;
   }) {
     this.#store = params.store;
     this.#jsonl = params.jsonl;
     this.#sessionsDir = params.sessionsDir;
     this.#callbacks = params.callbacks;
-    this.#registry = buildSupportedRegistry();
+    this.#registry = params.registry ?? buildSupportedRegistry();
     mkdirSync(this.#sessionsDir, { recursive: true });
   }
 
@@ -183,6 +220,7 @@ export class OarAgentHost implements AgentTurnRunner {
               label,
               available: true,
               detail: "version" in snap && snap.version ? String(snap.version) : "Ready",
+              canLogin: Boolean(rt.login),
               ...icons,
             };
           }
@@ -311,6 +349,385 @@ export class OarAgentHost implements AgentTurnRunner {
         models: [],
       };
     }
+  }
+
+  async getRuntimeAuthStatus(runtimeId: string): Promise<RuntimeAuthStatusInfo> {
+    let runtime: Runtime;
+    try {
+      runtime = this.#registry.require(runtimeId);
+    } catch {
+      return {
+        runtimeId,
+        canLogin: false,
+        canLogout: false,
+        state: "unavailable",
+        accountLabel: null,
+        detail: `Unsupported runtime: ${runtimeId}`,
+      };
+    }
+
+    const canLogin = Boolean(runtime.login);
+    const canLogout = Boolean(runtime.logout);
+    if (!runtime.installation) {
+      return {
+        runtimeId,
+        canLogin: false,
+        canLogout: false,
+        state: "unavailable",
+        accountLabel: null,
+        detail: "Runtime has no installation probe",
+      };
+    }
+
+    let inst;
+    try {
+      inst = await runtime.installation();
+    } catch (err) {
+      return {
+        runtimeId,
+        canLogin: false,
+        canLogout: false,
+        state: "unavailable",
+        accountLabel: null,
+        detail: err instanceof Error ? err.message : String(err),
+      };
+    }
+
+    if (inst.kind !== "available") {
+      const detail =
+        "reason" in inst && inst.reason ? `${inst.kind}: ${String(inst.reason)}` : inst.kind;
+      return {
+        runtimeId,
+        canLogin: false,
+        canLogout: false,
+        state: "unavailable",
+        accountLabel: null,
+        detail,
+      };
+    }
+
+    if (!runtime.authStatus) {
+      return {
+        runtimeId,
+        canLogin,
+        canLogout,
+        state: "unknown",
+        accountLabel: null,
+        detail: null,
+      };
+    }
+
+    try {
+      const auth = await runtime.authStatus(inst, { timeoutMs: 6_000 });
+      if (auth.kind === "logged_in") {
+        return {
+          runtimeId,
+          canLogin,
+          canLogout,
+          state: "logged_in",
+          accountLabel: formatLoginAccount(auth.account),
+          detail: null,
+        };
+      }
+      if (auth.kind === "logged_out") {
+        return {
+          runtimeId,
+          canLogin,
+          canLogout,
+          state: "logged_out",
+          accountLabel: null,
+          detail: auth.detail ?? null,
+        };
+      }
+      return {
+        runtimeId,
+        canLogin,
+        canLogout,
+        state: "unknown",
+        accountLabel: null,
+        detail: auth.detail ?? null,
+      };
+    } catch (err) {
+      return {
+        runtimeId,
+        canLogin,
+        canLogout,
+        state: "unknown",
+        accountLabel: null,
+        detail: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  async loginRuntime(
+    runtimeId: string,
+    hooks?: {
+      onProgress?: (progress: RuntimeLoginProgressEvent) => void;
+      onAutoOpenUrl?: (url: string) => void;
+    },
+  ): Promise<RuntimeLoginResultInfo> {
+    const existing = this.#activeLogins.get(runtimeId);
+    if (existing) {
+      if (hooks?.onProgress) {
+        existing.listeners.add(hooks.onProgress);
+        if (
+          existing.progress.authUrl ||
+          existing.progress.userCode ||
+          existing.progress.instructions ||
+          existing.progress.promptMessage
+        ) {
+          hooks.onProgress({ ...existing.progress });
+        }
+      }
+      return existing.promise;
+    }
+
+    let runtime: Runtime;
+    try {
+      runtime = this.#registry.require(runtimeId);
+    } catch {
+      return {
+        runtimeId,
+        status: "unsupported",
+        accountLabel: null,
+        detail: `Unsupported runtime: ${runtimeId}`,
+      };
+    }
+
+    if (!runtime.installation || !runtime.login) {
+      return {
+        runtimeId,
+        status: "unsupported",
+        accountLabel: null,
+        detail: `${runtime.id} does not support interactive sign-in`,
+      };
+    }
+
+    const controller = new AbortController();
+    const listeners = new Set<(progress: RuntimeLoginProgressEvent) => void>();
+    if (hooks?.onProgress) {
+      listeners.add(hooks.onProgress);
+    }
+    const active: ActiveRuntimeLogin = {
+      controller,
+      promise: Promise.resolve({
+        runtimeId,
+        status: "cancelled",
+        accountLabel: null,
+        detail: null,
+      }),
+      progress: {
+        runtimeId,
+        authUrl: null,
+        userCode: null,
+        instructions: null,
+        promptMessage: null,
+        promptPlaceholder: null,
+      },
+      listeners,
+      resolvePrompt: null,
+      rejectPrompt: null,
+    };
+
+    const emitProgress = () => {
+      const snapshot = { ...active.progress };
+      for (const fn of active.listeners) {
+        try {
+          fn(snapshot);
+        } catch {
+          // Ignore callback error
+        }
+      }
+    };
+
+    let autoOpened = false;
+    const installationFn = runtime.installation;
+    const loginFn = runtime.login;
+    this.#activeLogins.set(runtimeId, active);
+
+    const promise = (async (): Promise<RuntimeLoginResultInfo> => {
+      try {
+        let inst;
+        try {
+          inst = await installationFn();
+        } catch (err) {
+          return {
+            runtimeId,
+            status: "failed",
+            accountLabel: null,
+            detail: err instanceof Error ? err.message : String(err),
+          };
+        }
+
+        if (inst.kind !== "available") {
+          const detail =
+            "reason" in inst && inst.reason ? `${inst.kind}: ${String(inst.reason)}` : inst.kind;
+          return {
+            runtimeId,
+            status: "failed",
+            accountLabel: null,
+            detail,
+          };
+        }
+
+        const res = await loginFn(inst, {
+          signal: controller.signal,
+          onEvent: (event: ProviderLoginEvent) => {
+            if (event.kind === "auth_url") {
+              active.progress.authUrl = event.url;
+              if (event.instructions) {
+                active.progress.instructions = event.instructions;
+              }
+              emitProgress();
+              // Cursor's SDK login disables its own browser launcher and delegates URL opening to the host.
+              if (!autoOpened && runtime.id === "cursor") {
+                autoOpened = true;
+                hooks?.onAutoOpenUrl?.(event.url);
+              }
+            } else if (event.kind === "device_code") {
+              active.progress.authUrl = event.verificationUri;
+              active.progress.userCode = event.userCode;
+              emitProgress();
+            } else if (event.kind === "info") {
+              active.progress.instructions = event.message;
+              emitProgress();
+            }
+          },
+          prompt: (promptReq: ProviderLoginPrompt) => {
+            if (promptReq.kind === "select" && promptReq.options.length > 0) {
+              return Promise.resolve(promptReq.options[0]!.id);
+            }
+            active.progress.promptMessage = promptReq.message;
+            active.progress.promptPlaceholder =
+              "placeholder" in promptReq ? (promptReq.placeholder ?? null) : null;
+
+            return new Promise<string>((resolve, reject) => {
+              const onAbort = () => {
+                active.resolvePrompt = null;
+                active.rejectPrompt = null;
+                active.progress.promptMessage = null;
+                active.progress.promptPlaceholder = null;
+                reject(new Error("Sign-in prompt cancelled"));
+              };
+              if (controller.signal.aborted || promptReq.signal?.aborted) {
+                onAbort();
+                return;
+              }
+              controller.signal.addEventListener("abort", onAbort, { once: true });
+              promptReq.signal?.addEventListener("abort", onAbort, { once: true });
+              active.resolvePrompt = (val: string) => {
+                controller.signal.removeEventListener("abort", onAbort);
+                promptReq.signal?.removeEventListener("abort", onAbort);
+                active.resolvePrompt = null;
+                active.rejectPrompt = null;
+                active.progress.promptMessage = null;
+                active.progress.promptPlaceholder = null;
+                emitProgress();
+                resolve(val);
+              };
+              active.rejectPrompt = (err: Error) => {
+                controller.signal.removeEventListener("abort", onAbort);
+                promptReq.signal?.removeEventListener("abort", onAbort);
+                active.resolvePrompt = null;
+                active.rejectPrompt = null;
+                active.progress.promptMessage = null;
+                active.progress.promptPlaceholder = null;
+                reject(err);
+              };
+              emitProgress();
+            });
+          },
+        });
+
+        if (res.kind === "logged_in") {
+          return {
+            runtimeId,
+            status: "logged_in",
+            accountLabel: formatLoginAccount(res.account),
+            detail: null,
+          };
+        }
+        if (res.kind === "cancelled") {
+          return {
+            runtimeId,
+            status: "cancelled",
+            accountLabel: null,
+            detail: null,
+          };
+        }
+        if (res.kind === "unsupported") {
+          return {
+            runtimeId,
+            status: "unsupported",
+            accountLabel: null,
+            detail: res.detail ?? res.reason,
+          };
+        }
+        return {
+          runtimeId,
+          status: "failed",
+          accountLabel: null,
+          detail: res.detail ?? res.reason,
+        };
+      } catch (err) {
+        if (controller.signal.aborted) {
+          return {
+            runtimeId,
+            status: "cancelled",
+            accountLabel: null,
+            detail: null,
+          };
+        }
+        return {
+          runtimeId,
+          status: "failed",
+          accountLabel: null,
+          detail: err instanceof Error ? err.message : String(err),
+        };
+      } finally {
+        if (this.#activeLogins.get(runtimeId) === active) {
+          this.#activeLogins.delete(runtimeId);
+        }
+      }
+    })();
+
+    active.promise = promise;
+    return promise;
+  }
+
+  submitRuntimeLoginInput(runtimeId: string, value: string): void {
+    const active = this.#activeLogins.get(runtimeId);
+    if (active?.resolvePrompt) {
+      active.resolvePrompt(value);
+    }
+  }
+
+  cancelRuntimeLogin(runtimeId: string): void {
+    const active = this.#activeLogins.get(runtimeId);
+    if (!active) return;
+    active.controller.abort();
+  }
+
+  async logoutRuntime(runtimeId: string): Promise<RuntimeAuthStatusInfo> {
+    this.cancelRuntimeLogin(runtimeId);
+    let runtime: Runtime;
+    try {
+      runtime = this.#registry.require(runtimeId);
+    } catch {
+      return this.getRuntimeAuthStatus(runtimeId);
+    }
+    if (!runtime.installation || !runtime.logout) {
+      return this.getRuntimeAuthStatus(runtimeId);
+    }
+    try {
+      const inst = await runtime.installation();
+      if (inst.kind === "available") {
+        await runtime.logout(inst, { timeoutMs: 10_000 });
+      }
+    } catch {
+      // Fall through to authoritative authStatus check
+    }
+    return this.getRuntimeAuthStatus(runtimeId);
   }
 
   #sessionKey(agentId: string, scopeKey: string): string {
@@ -628,6 +1045,10 @@ export class OarAgentHost implements AgentTurnRunner {
 
   async disposeAll(): Promise<void> {
     this.#closing = true;
+    for (const active of this.#activeLogins.values()) {
+      active.controller.abort();
+    }
+    this.#activeLogins.clear();
     await Promise.allSettled(
       [...this.#live.values()].map((live) => this.#disposeLive(live)),
     );

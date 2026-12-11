@@ -8,6 +8,15 @@ const api: RaftLocalApi = {
   refreshRuntimes: () => ipcRenderer.invoke("raftlocal:refreshRuntimes"),
   listRuntimeModels: (runtimeId, cwd) =>
     ipcRenderer.invoke("raftlocal:listRuntimeModels", runtimeId, cwd),
+  getRuntimeAuthStatus: (runtimeId) =>
+    ipcRenderer.invoke("raftlocal:getRuntimeAuthStatus", runtimeId),
+  loginRuntime: (runtimeId) => ipcRenderer.invoke("raftlocal:loginRuntime", runtimeId),
+  submitRuntimeLoginInput: (runtimeId, value) =>
+    ipcRenderer.invoke("raftlocal:submitRuntimeLoginInput", runtimeId, value),
+  cancelRuntimeLogin: (runtimeId) =>
+    ipcRenderer.invoke("raftlocal:cancelRuntimeLogin", runtimeId),
+  logoutRuntime: (runtimeId) => ipcRenderer.invoke("raftlocal:logoutRuntime", runtimeId),
+  openExternalUrl: (url) => ipcRenderer.invoke("raftlocal:openExternalUrl", url),
   pickDirectory: () => ipcRenderer.invoke("raftlocal:pickDirectory"),
 
   saveAttachment: (input) => ipcRenderer.invoke("raftlocal:saveAttachment", input),

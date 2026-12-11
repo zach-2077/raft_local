@@ -48,6 +48,22 @@ function clampFontSize(val: unknown): number {
   return Math.min(20, Math.max(12, Math.round(val)));
 }
 
+function isSafeExternalAuthUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === "https:") return true;
+    if (
+      parsed.protocol === "http:" &&
+      (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1")
+    ) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 export function loadPreferences(preferencesPath: string): WorkspacePreferences {
   if (!existsSync(preferencesPath)) return { ...DEFAULT_PREFERENCES };
   try {
@@ -233,6 +249,78 @@ export function registerIpcHandlers(deps: {
       return deps.host.listModels(runtimeId, cwd);
     },
   );
+
+  ipcMain.handle("raftlocal:getRuntimeAuthStatus", async (_ev, runtimeId: string) => {
+    if (!deps.host.getRuntimeAuthStatus) {
+      return {
+        runtimeId,
+        canLogin: false,
+        canLogout: false,
+        state: "unknown",
+        accountLabel: null,
+        detail: null,
+      };
+    }
+    return deps.host.getRuntimeAuthStatus(runtimeId);
+  });
+
+  ipcMain.handle("raftlocal:loginRuntime", async (_ev, runtimeId: string) => {
+    if (!deps.host.loginRuntime) {
+      return {
+        runtimeId,
+        status: "unsupported",
+        accountLabel: null,
+        detail: "Runtime sign-in is unavailable",
+      };
+    }
+    const res = await deps.host.loginRuntime(runtimeId, {
+      onProgress: (progress) => {
+        broadcastPushEvent({ type: "runtime_login_progress", progress });
+      },
+      onAutoOpenUrl: (url) => {
+        if (process.env["RAFTLOCAL_SMOKE_EXIT"] === "1") return;
+        if (isSafeExternalAuthUrl(url)) {
+          void shell.openExternal(url);
+        }
+      },
+    });
+    if (res.status === "logged_in") {
+      cachedRuntimes = await deps.host.listRuntimes();
+      void broadcastSnapshot();
+    }
+    return res;
+  });
+
+  ipcMain.handle(
+    "raftlocal:submitRuntimeLoginInput",
+    (_ev, runtimeId: string, value: string) => {
+      deps.host.submitRuntimeLoginInput?.(runtimeId, value);
+    },
+  );
+
+  ipcMain.handle("raftlocal:cancelRuntimeLogin", (_ev, runtimeId: string) => {
+    deps.host.cancelRuntimeLogin?.(runtimeId);
+  });
+
+  ipcMain.handle("raftlocal:logoutRuntime", async (_ev, runtimeId: string) => {
+    if (!deps.host.logoutRuntime) {
+      return {
+        runtimeId,
+        canLogin: false,
+        canLogout: false,
+        state: "unknown",
+        accountLabel: null,
+        detail: null,
+      };
+    }
+    return deps.host.logoutRuntime(runtimeId);
+  });
+
+  ipcMain.handle("raftlocal:openExternalUrl", async (_ev, url: string) => {
+    if (process.env["RAFTLOCAL_SMOKE_EXIT"] === "1") return;
+    if (!isSafeExternalAuthUrl(url)) return;
+    await shell.openExternal(url);
+  });
 
   ipcMain.handle("raftlocal:pickDirectory", async (ev) => {
     const win = BrowserWindow.fromWebContents(ev.sender);
