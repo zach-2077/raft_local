@@ -1877,5 +1877,234 @@ describe("RaftLocal core storage, wake router, and CLI bridge", () => {
     ]);
     expect(store.getTask("#general:#1")?.assigneeIds).toEqual([]);
     expect(store.getTask("#general:#1")?.assigneeId).toBeNull();
+
+    // 3) Standalone task auto-posts a channel root message, reuses existing message when sourceMessageId is provided,
+    //    and unifies lraft task reply / view with thread messages & thread-level session scopes
+    expect(created.sourceMessageId).toMatch(/^msg_/);
+    const channelRootMsgs = store.listMessages(general.id);
+    const createdRootMsg = channelRootMsgs.find((m) => m.id === created.sourceMessageId);
+    expect(createdRootMsg).toBeDefined();
+    expect(createdRootMsg?.bodyMd).toContain("**Implement & review OAuth flow**");
+    expect(createdRootMsg?.linkedTasks[0]?.ref).toBe("#general:#1");
+
+    // Creating a task from an existing message reuses that message instead of auto-posting a duplicate
+    const existingMsg = store.appendMessage({
+      channelId: general.id,
+      authorId: "me",
+      bodyMd: "Existing thread root to convert into task #2",
+    });
+    const countBeforeReuse = store.listMessages(general.id).length;
+    const reusedTask = store.createTask({
+      channelId: general.id,
+      title: "Converted task",
+      sourceMessageId: existingMsg.id,
+      assigneeIds: [dev.id],
+    });
+    expect(reusedTask.sourceMessageId).toBe(existingMsg.id);
+    expect(store.listMessages(general.id).length).toBe(countBeforeReuse);
+
+    // lraft task reply posts directly into the task's thread, visible to both task view and message read
+    await execFileAsync(CLI_PATH, [
+      "--bridge",
+      bridgeFile,
+      "task",
+      "reply",
+      "--ref",
+      "#general:#1",
+      "--body",
+      "Unified thread reply via task CLI",
+    ]);
+    const threadRead = await execFileAsync(CLI_PATH, [
+      "--bridge",
+      bridgeFile,
+      "message",
+      "read",
+      "--target",
+      `#general:${created.sourceMessageId}`,
+    ]);
+    expect(threadRead.stdout).toContain("Unified thread reply via task CLI");
+    const taskView = await execFileAsync(CLI_PATH, [
+      "--bridge",
+      bridgeFile,
+      "task",
+      "view",
+      "--ref",
+      "#general:#1",
+    ]);
+    expect(taskView.stdout).toContain("Unified thread reply via task CLI");
+    expect(store.getTask(created.id)?.replyCount).toBe(
+      store.getMessage(created.sourceMessageId)?.replyCount,
+    );
+
+    // Under "thread" isolation, task assignment wakes inside thread:<channelId>:<sourceMessageId>
+    store.updateAgent({ id: dev.id, sessionIsolation: "thread" });
+    runner.calls.length = 0;
+    router.handleTaskAssigned(reusedTask, "me", [dev.id]);
+    await router.drain();
+    expect(runner.calls[0]?.threadRootId).toBe(existingMsg.id);
+    expect(runner.calls[0]?.scopeKey).toBe(`thread:${general.id}:${existingMsg.id}`);
+
+    // 4) SQLite v6 -> v7 migration backfills root messages for standalone tasks and converts task_id replies into thread replies
+    const migV6Dir = mkdtempSync(join(tmpdir(), "raftlocal-mig-v6-"));
+    cleanups.push(() => rmSync(migV6Dir, { recursive: true, force: true }));
+    const migV6DbPath = join(migV6Dir, "workspace.sqlite");
+    const rawV6 = new DatabaseSync(migV6DbPath);
+    rawV6.exec(`
+      CREATE TABLE agents (
+        id TEXT PRIMARY KEY,
+        handle TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        avatar_seed TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        runtime_id TEXT NOT NULL,
+        model_id TEXT,
+        effort TEXT,
+        service_tier TEXT,
+        session_isolation TEXT NOT NULL DEFAULT 'thread',
+        cwd TEXT NOT NULL,
+        system_prompt TEXT NOT NULL DEFAULT '',
+        native_session_id TEXT,
+        status TEXT NOT NULL DEFAULT 'idle',
+        status_detail TEXT,
+        archived_at INTEGER,
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE channels (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL CHECK (kind IN ('channel', 'dm')),
+        slug TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        dm_agent_id TEXT,
+        announcement_artifact_id TEXT,
+        consecutive_agent_turns INTEGER NOT NULL DEFAULT 0,
+        archived_at INTEGER,
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE channel_members (
+        channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+        actor_id TEXT NOT NULL,
+        last_seen_seq INTEGER NOT NULL DEFAULT 0,
+        muted INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (channel_id, actor_id)
+      );
+      CREATE TABLE attachments (
+        id TEXT PRIMARY KEY,
+        file_name TEXT NOT NULL,
+        mime_type TEXT NOT NULL,
+        size_bytes INTEGER NOT NULL,
+        file_path TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE messages (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        id TEXT NOT NULL UNIQUE,
+        channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+        thread_root_id TEXT,
+        task_id TEXT,
+        author_id TEXT NOT NULL,
+        body_md TEXT NOT NULL,
+        mentions_json TEXT NOT NULL DEFAULT '[]',
+        attachments_json TEXT NOT NULL DEFAULT '[]',
+        action_card_json TEXT,
+        edited_at INTEGER,
+        created_at INTEGER NOT NULL
+      );
+      CREATE VIRTUAL TABLE messages_fts USING fts5(
+        message_id UNINDEXED,
+        channel_id UNINDEXED,
+        body_md,
+        tokenize = 'unicode61'
+      );
+      CREATE TABLE tasks (
+        id TEXT PRIMARY KEY,
+        channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+        number INTEGER NOT NULL,
+        source_message_id TEXT,
+        title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'todo',
+        creator_id TEXT NOT NULL,
+        assignee_id TEXT,
+        assignees_json TEXT NOT NULL DEFAULT '[]',
+        updated_at INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        UNIQUE (channel_id, number)
+      );
+      CREATE TABLE artifacts (
+        id TEXT PRIMARY KEY,
+        channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('markdown', 'html')),
+        current_version INTEGER NOT NULL DEFAULT 1,
+        created_by TEXT NOT NULL,
+        settled INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE artifact_versions (
+        artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+        version INTEGER NOT NULL,
+        file_path TEXT NOT NULL,
+        content_text TEXT NOT NULL,
+        note TEXT,
+        author_id TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (artifact_id, version)
+      );
+      CREATE TABLE artifact_comments (
+        id TEXT PRIMARY KEY,
+        artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+        version INTEGER NOT NULL,
+        author_id TEXT NOT NULL,
+        body_md TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE agent_sessions (
+        agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+        scope_key TEXT NOT NULL,
+        channel_id TEXT REFERENCES channels(id) ON DELETE CASCADE,
+        thread_root_id TEXT,
+        task_id TEXT,
+        native_session_id TEXT NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (agent_id, scope_key)
+      );
+      INSERT INTO channels (id, kind, slug, name, description, created_at)
+      VALUES ('ch_general', 'channel', 'general', 'general', '', 100);
+      INSERT INTO agents (id, handle, name, avatar_seed, runtime_id, session_isolation, cwd, created_at)
+      VALUES ('ag_dev', 'dev', 'Dev', 'dev', 'claude', 'thread', '/tmp', 100);
+      INSERT INTO tasks (id, channel_id, number, source_message_id, title, description, status, creator_id, assignee_id, assignees_json, updated_at, created_at)
+      VALUES ('tsk_orphan', 'ch_general', 1, NULL, 'Standalone legacy task', 'Legacy specs', 'in_review', 'me', 'ag_dev', '["ag_dev"]', 200, 150);
+      INSERT INTO messages (id, channel_id, thread_root_id, task_id, author_id, body_md, created_at)
+      VALUES ('msg_legacy_reply_1', 'ch_general', NULL, 'tsk_orphan', 'me', 'First legacy task comment', 160),
+             ('msg_legacy_reply_2', 'ch_general', NULL, 'tsk_orphan', 'ag_dev', 'Second legacy task comment', 170);
+      INSERT INTO agent_sessions (agent_id, scope_key, channel_id, thread_root_id, task_id, native_session_id, updated_at)
+      VALUES ('ag_dev', 'task:ch_general:tsk_orphan', 'ch_general', NULL, 'tsk_orphan', 'sess_legacy_task', 180);
+      PRAGMA user_version = 6;
+    `);
+    rawV6.close();
+
+    const migratedV7Store = new WorkspaceStore(
+      migV6DbPath,
+      join(migV6Dir, "artifacts"),
+      join(migV6Dir, "agent"),
+    );
+    cleanups.push(() => migratedV7Store.close());
+
+    const migratedV7Task = migratedV7Store.getTask("tsk_orphan")!;
+    expect(migratedV7Task.sourceMessageId).toBe("msg_task_orphan");
+    expect(migratedV7Task.replyCount).toBe(2);
+    const migratedThreadMsgs = migratedV7Store.listMessages("ch_general", {
+      threadRootId: migratedV7Task.sourceMessageId,
+    });
+    expect(migratedThreadMsgs.map((m) => m.id)).toEqual([
+      "msg_task_orphan",
+      "msg_legacy_reply_1",
+      "msg_legacy_reply_2",
+    ]);
+    expect(
+      migratedV7Store.getAgentSessionId("ag_dev", "thread:ch_general:msg_task_orphan"),
+    ).toBe("sess_legacy_task");
   });
 });
