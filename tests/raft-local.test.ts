@@ -1538,4 +1538,344 @@ describe("RaftLocal core storage, wake router, and CLI bridge", () => {
     expect(loadedPrefs.fontFamily).toBe("serif");
     expect(loadedPrefs.fontSize).toBe(16);
   });
+
+  it("supports multi-agent task assignment, in_review and backward status transitions without spurious wakes, and v5->v6 migration", async () => {
+    // 1) Simulate a v5 SQLite workspace with single assignee_id on tasks
+    const migDir = mkdtempSync(join(tmpdir(), "raftlocal-mig-v5-"));
+    cleanups.push(() => rmSync(migDir, { recursive: true, force: true }));
+    const migDbPath = join(migDir, "workspace.sqlite");
+
+    const rawV5 = new DatabaseSync(migDbPath);
+    rawV5.exec(`
+      CREATE TABLE agents (
+        id TEXT PRIMARY KEY,
+        handle TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        avatar_seed TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        runtime_id TEXT NOT NULL,
+        model_id TEXT,
+        effort TEXT,
+        service_tier TEXT,
+        session_isolation TEXT NOT NULL DEFAULT 'channel',
+        cwd TEXT NOT NULL,
+        system_prompt TEXT NOT NULL DEFAULT '',
+        native_session_id TEXT,
+        status TEXT NOT NULL DEFAULT 'idle',
+        status_detail TEXT,
+        archived_at INTEGER,
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE channels (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL CHECK (kind IN ('channel', 'dm')),
+        slug TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        dm_agent_id TEXT,
+        announcement_artifact_id TEXT,
+        consecutive_agent_turns INTEGER NOT NULL DEFAULT 0,
+        archived_at INTEGER,
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE channel_members (
+        channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+        actor_id TEXT NOT NULL,
+        last_seen_seq INTEGER NOT NULL DEFAULT 0,
+        muted INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (channel_id, actor_id)
+      );
+      CREATE TABLE attachments (
+        id TEXT PRIMARY KEY,
+        file_name TEXT NOT NULL,
+        mime_type TEXT NOT NULL,
+        size_bytes INTEGER NOT NULL,
+        file_path TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE messages (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        id TEXT NOT NULL UNIQUE,
+        channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+        thread_root_id TEXT,
+        task_id TEXT,
+        author_id TEXT NOT NULL,
+        body_md TEXT NOT NULL,
+        mentions_json TEXT NOT NULL DEFAULT '[]',
+        attachments_json TEXT NOT NULL DEFAULT '[]',
+        action_card_json TEXT,
+        edited_at INTEGER,
+        created_at INTEGER NOT NULL
+      );
+      CREATE VIRTUAL TABLE messages_fts USING fts5(
+        message_id UNINDEXED,
+        channel_id UNINDEXED,
+        body_md,
+        tokenize = 'unicode61'
+      );
+      CREATE TABLE tasks (
+        id TEXT PRIMARY KEY,
+        channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+        number INTEGER NOT NULL,
+        source_message_id TEXT,
+        title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'todo',
+        creator_id TEXT NOT NULL,
+        assignee_id TEXT,
+        updated_at INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        UNIQUE (channel_id, number)
+      );
+      CREATE TABLE artifacts (
+        id TEXT PRIMARY KEY,
+        channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('markdown', 'html')),
+        current_version INTEGER NOT NULL DEFAULT 1,
+        created_by TEXT NOT NULL,
+        settled INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE artifact_versions (
+        artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+        version INTEGER NOT NULL,
+        file_path TEXT NOT NULL,
+        content_text TEXT NOT NULL,
+        note TEXT,
+        author_id TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (artifact_id, version)
+      );
+      CREATE TABLE artifact_comments (
+        id TEXT PRIMARY KEY,
+        artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+        version INTEGER NOT NULL,
+        author_id TEXT NOT NULL,
+        body_md TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE agent_sessions (
+        agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+        scope_key TEXT NOT NULL,
+        channel_id TEXT REFERENCES channels(id) ON DELETE CASCADE,
+        thread_root_id TEXT,
+        task_id TEXT,
+        native_session_id TEXT NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (agent_id, scope_key)
+      );
+      INSERT INTO channels (id, kind, slug, name, description, created_at)
+      VALUES ('ch_general', 'channel', 'general', 'general', '', 100);
+      INSERT INTO agents (id, handle, name, avatar_seed, runtime_id, cwd, created_at)
+      VALUES ('ag_dev', 'dev', 'Dev', 'dev', 'claude', '/tmp', 100);
+      INSERT INTO tasks (id, channel_id, number, title, description, status, creator_id, assignee_id, updated_at, created_at)
+      VALUES ('tsk_v5', 'ch_general', 1, 'Legacy single assignee', '', 'in_progress', 'me', 'ag_dev', 200, 200);
+      PRAGMA user_version = 5;
+    `);
+    rawV5.close();
+
+    const migratedStore = new WorkspaceStore(
+      migDbPath,
+      join(migDir, "artifacts"),
+      join(migDir, "agent"),
+    );
+    cleanups.push(() => migratedStore.close());
+    const migratedTask = migratedStore.getTask("tsk_v5")!;
+    expect(migratedTask.assigneeId).toBe("ag_dev");
+    expect(migratedTask.assigneeIds).toEqual(["ag_dev"]);
+
+    // 2) End-to-end multi-agent assignment, CLI --assignee flags, in_review, and backward status transitions
+    const { dir, store } = createTempWorkspace();
+    const general = store.getChannelBySlug("general")!;
+
+    const dev = store.createAgent({
+      handle: "dev",
+      name: "Developer",
+      runtimeId: "claude",
+      cwd: dir,
+    });
+    const reviewer = store.createAgent({
+      handle: "reviewer",
+      name: "Reviewer",
+      runtimeId: "codex",
+      cwd: dir,
+    });
+    const sec = store.createAgent({
+      handle: "sec",
+      name: "Security",
+      runtimeId: "pi",
+      cwd: dir,
+    });
+
+    const runner = new FakeTurnRunner(dir, async () => ({
+      text: "",
+      aborted: false,
+      error: null,
+    }));
+    const procManager = new ProcManager(() => {});
+    cleanups.push(() => procManager.disposeAll());
+
+    const router = new WakeRouter({
+      store,
+      runner,
+      callbacks: {
+        onMessageAdded: () => {},
+        onMessageUpdated: () => {},
+        onWorkingChanged: () => {},
+      },
+    });
+    const bridge = new LoopbackBridge({
+      store,
+      wakeRouter: router,
+      procManager,
+      callbacks: {
+        onMessageAdded: () => {},
+        onTaskUpdated: () => {},
+        onArtifactUpdated: () => {},
+      },
+    });
+    const { url, token } = await bridge.start();
+    cleanups.push(() => bridge.stop());
+
+    router.configureBridge({
+      bridgeUrl: url,
+      bridgeToken: token,
+      cliBinDir: resolve("out/cli"),
+      cliBinPath: CLI_PATH,
+    });
+
+    const bridgeFile = runner.writeAgentBridgeFile({
+      agentId: "me",
+      turnId: null,
+      bridgeUrl: url,
+      bridgeToken: token,
+    });
+
+    // Create task assigned to both @dev and @reviewer via compiled lraft CLI
+    await execFileAsync(CLI_PATH, [
+      "--bridge",
+      bridgeFile,
+      "task",
+      "create",
+      "--target",
+      "#general",
+      "--title",
+      "Implement & review OAuth flow",
+      "--assignee",
+      "@dev",
+      "--assignee",
+      "@reviewer",
+    ]);
+    await router.drain();
+
+    const created = store.getTask("#general:#1")!;
+    expect(created.assigneeIds).toEqual([dev.id, reviewer.id]);
+    expect(created.assigneeId).toBe(dev.id);
+    expect(runner.calls.map((c) => c.agent.id).sort()).toEqual(
+      [dev.id, reviewer.id].sort(),
+    );
+    expect(runner.calls[0]?.prompt).toContain(
+      "Task assignees: @dev (Developer), @reviewer (Reviewer)",
+    );
+
+    // Move status forward (todo -> in_progress -> in_review) and backward (in_review -> in_progress, done -> in_review -> in_progress)
+    runner.calls.length = 0;
+    for (const st of [
+      "in_progress",
+      "in_review",
+      "in_progress",
+      "done",
+      "in-review",
+      "in_progress",
+    ]) {
+      await execFileAsync(CLI_PATH, [
+        "--bridge",
+        bridgeFile,
+        "task",
+        "update",
+        "--ref",
+        "#general:#1",
+        "--status",
+        st,
+      ]);
+    }
+    await router.drain();
+    expect(store.getTask("#general:#1")?.status).toBe("in_progress");
+    // Status changes alone must NOT trigger agent wakes
+    expect(runner.calls).toHaveLength(0);
+
+    // Move to in_review via store.updateTask directly and back to in_progress
+    expect(
+      store.updateTask({ taskId: created.id, status: "in_review" }).status,
+    ).toBe("in_review");
+    expect(
+      store.updateTask({ taskId: created.id, status: "in_progress" }).status,
+    ).toBe("in_progress");
+
+    // Human replies on task explicitly @mentioning @reviewer -> wakes ONLY @reviewer
+    runner.calls.length = 0;
+    const mentionReviewerMsg = store.appendMessage({
+      channelId: general.id,
+      taskId: created.id,
+      authorId: "me",
+      bodyMd: "Please review token refresh edge cases @reviewer",
+    });
+    router.handleMessagePosted(mentionReviewerMsg);
+    await router.drain();
+    expect(runner.calls.map((c) => c.agent.id)).toEqual([reviewer.id]);
+
+    // Human replies on task with NO @mention -> wakes all assigned agents (@dev and @reviewer)
+    runner.calls.length = 0;
+    const generalTaskMsg = store.appendMessage({
+      channelId: general.id,
+      taskId: created.id,
+      authorId: "me",
+      bodyMd: "Updated acceptance criteria for everyone",
+    });
+    router.handleMessagePosted(generalTaskMsg);
+    await router.drain();
+    expect(runner.calls.map((c) => c.agent.id).sort()).toEqual(
+      [dev.id, reviewer.id].sort(),
+    );
+
+    // Adding @sec to existing [@dev, @reviewer] via comma-separated CLI wakes ONLY newly added @sec
+    runner.calls.length = 0;
+    await execFileAsync(CLI_PATH, [
+      "--bridge",
+      bridgeFile,
+      "task",
+      "update",
+      "--ref",
+      "#general:#1",
+      "--assignee",
+      "@dev,@reviewer,@sec",
+    ]);
+    await router.drain();
+    expect(store.getTask("#general:#1")?.assigneeIds).toEqual([
+      dev.id,
+      reviewer.id,
+      sec.id,
+    ]);
+    expect(runner.calls.map((c) => c.agent.id)).toEqual([sec.id]);
+
+    // Deleting @reviewer removes it cleanly from assignees_json while preserving @dev and @sec
+    store.deleteAgent(reviewer.id);
+    expect(store.getTask("#general:#1")?.assigneeIds).toEqual([dev.id, sec.id]);
+
+    // Clearing assignees via --assignee none empties assigneeIds
+    await execFileAsync(CLI_PATH, [
+      "--bridge",
+      bridgeFile,
+      "task",
+      "update",
+      "--ref",
+      "#general:#1",
+      "--assignee",
+      "none",
+    ]);
+    expect(store.getTask("#general:#1")?.assigneeIds).toEqual([]);
+    expect(store.getTask("#general:#1")?.assigneeId).toBeNull();
+  });
 });
