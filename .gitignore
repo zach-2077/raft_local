@@ -2,5 +2,7 @@ node_modules/
 out/
 dist/
 release/
+*.dmg
+*.blockmap
 *.log
 .DS_Store

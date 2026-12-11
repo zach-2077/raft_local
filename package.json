@@ -28,7 +28,8 @@
     "typecheck": "pnpm run typecheck:node && pnpm run typecheck:web",
     "test": "pnpm run build:cli && vitest run",
     "check": "pnpm run typecheck && pnpm run test",
-    "package:mac": "pnpm run build && electron-builder --mac --dir"
+    "package:mac": "pnpm run build && electron-builder --mac --dir",
+    "package:dmg": "pnpm run build && electron-builder --mac dmg"
   },
   "dependencies": {
     "@botiverse/oar": "0.147.0",
