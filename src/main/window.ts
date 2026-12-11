@@ -95,6 +95,7 @@ export function createMainWindow(store?: WorkspaceStore): BrowserWindow {
               let threadPanelWidth = 0;
               let threadSingleScroller = false;
               let taskThreadUnifiedOk = false;
+              let composerToolbarFits = false;
               let profilePanelWidth = 0;
               let newChannelInitialAgents = -1;
 
@@ -266,7 +267,7 @@ export function createMainWindow(store?: WorkspaceStore): BrowserWindow {
                         avatarImg.getAttribute("src")?.startsWith("data:image/svg+xml"),
                     );
 
-                    // Switch UI language to English and verify immediate English rendering
+                    // Switch UI language to English and verify immediate English rendering + narrow composer toolbar bounds
                     await window.raftLocal.setPreferences({ language: "en" });
                     await sleep(100);
                     const enText = document.body?.innerText ?? "";
@@ -274,6 +275,14 @@ export function createMainWindow(store?: WorkspaceStore): BrowserWindow {
                       document.documentElement.lang === "en" &&
                       enText.includes("Recent activity") &&
                       enText.includes("Runtime config");
+                    const narrowComp = document.querySelector('[data-slot="composer"]');
+                    const narrowActions = document.querySelector('[data-slot="composer-actions"]');
+                    if (narrowComp && narrowActions) {
+                      const cRect = narrowComp.getBoundingClientRect();
+                      const aRect = narrowActions.getBoundingClientRect();
+                      composerToolbarFits =
+                        aRect.right <= cRect.right + 1 && aRect.left >= cRect.left - 1;
+                    }
 
                     // Switch back to Chinese
                     await window.raftLocal.setPreferences({ language: "zh" });
@@ -353,6 +362,7 @@ export function createMainWindow(store?: WorkspaceStore): BrowserWindow {
                   headerAligned &&
                   threadSingleScroller &&
                   taskThreadUnifiedOk &&
+                  composerToolbarFits &&
                   threadPanelWidth > 250 &&
                   profilePanelWidth > 250 &&
                   agentsAfterDelete === 0,
@@ -376,6 +386,7 @@ export function createMainWindow(store?: WorkspaceStore): BrowserWindow {
                 headerCenterDelta,
                 threadSingleScroller,
                 taskThreadUnifiedOk,
+                composerToolbarFits,
                 threadPanelWidth,
                 profilePanelWidth,
                 agentsAfterDelete,

@@ -154,7 +154,7 @@ export function ChatComposer({
   return (
     <div
       ref={composerBoxRef}
-      className="relative w-full min-w-0 flex-1"
+      className="@container relative w-full min-w-0 flex-1"
       onDragEnter={(e) => {
         if (e.dataTransfer.types.includes("Files")) {
           e.preventDefault();
@@ -229,12 +229,13 @@ export function ChatComposer({
       ) : null}
 
       <ComposerRoot
+        className="w-full min-w-0"
         onSubmit={(e) => {
           e.preventDefault();
           void handleSubmit();
         }}
       >
-        <Composer className="relative">
+        <Composer className="relative min-w-0 overflow-hidden">
           {dragging ? (
             <ComposerDropOverlay>
               <ComposerDropOverlayPrompt>
@@ -319,12 +320,14 @@ export function ChatComposer({
               },
             })}
           />
-          <ComposerToolbar>
-            <ComposerMeta className="flex items-center gap-1.5">
+          <ComposerToolbar className="flex-wrap items-center gap-y-1.5">
+            <ComposerMeta className="flex min-w-0 flex-wrap items-center gap-1">
               <Button
                 type="button"
                 variant="ghost"
                 size="xs"
+                className="gap-1"
+                aria-label={t("附件", "Attach")}
                 title={t(
                   "选择图片或文件（也支持 ⌘V 粘贴截图或拖拽文件）",
                   "Attach images or files (also supports ⌘V paste or drag & drop)",
@@ -337,14 +340,16 @@ export function ChatComposer({
                   });
                 }}
               >
-                <Paperclip className="mr-1 size-3.5" />
-                {t("附件", "Attach")}
+                <Paperclip className="size-3.5 shrink-0" />
+                <span className="hidden @[460px]:inline">{t("附件", "Attach")}</span>
               </Button>
               <Button
                 type="button"
                 variant="ghost"
                 size="xs"
+                className="gap-1"
                 disabled={agents.length === 0}
+                aria-label={t("提及 Agent", "Mention Agent")}
                 title={
                   agents.length === 0
                     ? t(
@@ -355,22 +360,32 @@ export function ChatComposer({
                 }
                 onClick={triggerMentionAtCaret}
               >
-                <AtSign className="mr-1 size-3.5" />
-                {t("提及 Agent", "Mention Agent")}
+                <AtSign className="size-3.5 shrink-0" />
+                <span className="hidden @[460px]:inline">
+                  {t("提及 Agent", "Mention Agent")}
+                </span>
               </Button>
               {allowCreateAsTask ? (
                 <Button
                   type="button"
                   variant={asTask ? "accent" : "ghost"}
                   size="xs"
+                  className="gap-1"
+                  aria-label={t("同时建任务", "Create task")}
+                  title={t(
+                    "发送消息的同时创建关联任务",
+                    "Create a linked task with this message",
+                  )}
                   onClick={() => onToggleAsTask?.(!asTask)}
                 >
-                  <ListTodo className="mr-1 size-3.5" />
-                  {t("同时建任务", "Create task")}
+                  <ListTodo className="size-3.5 shrink-0" />
+                  <span className="hidden @[460px]:inline">
+                    {t("同时建任务", "Create task")}
+                  </span>
                 </Button>
               ) : null}
             </ComposerMeta>
-            <ComposerActions>
+            <ComposerActions className="ml-auto shrink-0">
               <ComposerSubmit
                 size="sm"
                 disabled={!canSend}
