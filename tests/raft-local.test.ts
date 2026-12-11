@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import { OarAgentHost, type AgentTurnRunner, type TurnRunRequest, type TurnRunResult } from "../src/main/agents/host";
@@ -21,6 +22,7 @@ import {
 } from "../src/shared/pixel-avatar";
 import {
   DEFAULT_AGENT_CWD_TEMPLATE,
+  resolveAgentSessionScopeKey,
   type AgentProfile,
   type ChatMessage,
   type RuntimeAvailability,
@@ -59,17 +61,26 @@ class FakeTurnRunner implements AgentTurnRunner {
 
   writeAgentBridgeFile(params: {
     agentId: string;
+    scopeKey?: string;
+    channelId?: string;
+    threadRootId?: string | null;
+    taskId?: string | null;
     turnId: string | null;
     bridgeUrl: string;
     bridgeToken: string;
   }): string {
-    const p = join(this.#tempDir, `${params.agentId}.bridge.json`);
+    const safeScope = (params.scopeKey ?? "global").replace(/[^a-zA-Z0-9_-]+/g, "_");
+    const p = join(this.#tempDir, `${params.agentId}__${safeScope}.bridge.json`);
     writeFileSync(
       p,
       JSON.stringify({
         url: params.bridgeUrl,
         token: params.bridgeToken,
         agentId: params.agentId,
+        scopeKey: params.scopeKey ?? "global",
+        channelId: params.channelId ?? null,
+        threadRootId: params.threadRootId ?? null,
+        taskId: params.taskId ?? null,
         turnId: params.turnId,
       }),
       "utf8",
@@ -136,6 +147,7 @@ describe("RaftLocal core storage, wake router, and CLI bridge", () => {
         modelId: null,
         effort: null,
         serviceTier: null,
+        sessionIsolation: "channel",
         cwd: "/tmp",
         systemPrompt: "",
         nativeSessionId: null,
@@ -154,6 +166,7 @@ describe("RaftLocal core storage, wake router, and CLI bridge", () => {
         modelId: null,
         effort: null,
         serviceTier: null,
+        sessionIsolation: "channel",
         cwd: "/tmp",
         systemPrompt: "",
         nativeSessionId: null,
@@ -899,7 +912,7 @@ describe("RaftLocal core storage, wake router, and CLI bridge", () => {
     expect(store.getAgentChannelSessionId(bot.id, general.id)).toBe("sess_general_111");
     expect(store.getAgentChannelSessionId(bot.id, backendCh.id)).toBe("sess_backend_222");
     expect(store.getAgentChannelSessionId(bot.id, dmCh.id)).toBe("sess_dm_333");
-    expect(store.listAgentChannelSessions(bot.id)).toHaveLength(3);
+    expect(store.listAgentSessions(bot.id)).toHaveLength(3);
 
     // Resetting one channel session leaves other channels untouched
     store.clearAgentChannelSessions(bot.id, general.id);
@@ -944,7 +957,428 @@ describe("RaftLocal core storage, wake router, and CLI bridge", () => {
 
     // Changing runtimeId clears all channel session bindings cleanly
     store.updateAgent({ id: bot.id, runtimeId: "codex" });
-    expect(store.listAgentChannelSessions(bot.id)).toHaveLength(0);
+    expect(store.listAgentSessions(bot.id)).toHaveLength(0);
+  });
+
+  it("supports per-agent session isolation (none / channel / thread), concurrent thread execution, v4->v5 migration, and reset on isolation change", async () => {
+    const migDir = mkdtempSync(join(tmpdir(), "raftlocal-mig-v4-"));
+    cleanups.push(() => rmSync(migDir, { recursive: true, force: true }));
+    const migDbPath = join(migDir, "workspace.sqlite");
+
+    // 1) Simulate a v4 SQLite workspace with agent_channel_sessions
+    const rawV4 = new DatabaseSync(migDbPath);
+    rawV4.exec(`
+      CREATE TABLE agents (
+        id TEXT PRIMARY KEY,
+        handle TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        avatar_seed TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        runtime_id TEXT NOT NULL,
+        model_id TEXT,
+        effort TEXT,
+        service_tier TEXT,
+        cwd TEXT NOT NULL,
+        system_prompt TEXT NOT NULL DEFAULT '',
+        native_session_id TEXT,
+        status TEXT NOT NULL DEFAULT 'idle',
+        status_detail TEXT,
+        archived_at INTEGER,
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE channels (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL CHECK (kind IN ('channel', 'dm')),
+        slug TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        dm_agent_id TEXT,
+        announcement_artifact_id TEXT,
+        consecutive_agent_turns INTEGER NOT NULL DEFAULT 0,
+        archived_at INTEGER,
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE channel_members (
+        channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+        actor_id TEXT NOT NULL,
+        last_seen_seq INTEGER NOT NULL DEFAULT 0,
+        muted INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (channel_id, actor_id)
+      );
+      CREATE TABLE attachments (
+        id TEXT PRIMARY KEY,
+        file_name TEXT NOT NULL,
+        mime_type TEXT NOT NULL,
+        size_bytes INTEGER NOT NULL,
+        file_path TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE messages (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        id TEXT NOT NULL UNIQUE,
+        channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+        thread_root_id TEXT,
+        task_id TEXT,
+        author_id TEXT NOT NULL,
+        body_md TEXT NOT NULL,
+        mentions_json TEXT NOT NULL DEFAULT '[]',
+        attachments_json TEXT NOT NULL DEFAULT '[]',
+        action_card_json TEXT,
+        edited_at INTEGER,
+        created_at INTEGER NOT NULL
+      );
+      CREATE VIRTUAL TABLE messages_fts USING fts5(
+        message_id UNINDEXED,
+        channel_id UNINDEXED,
+        body_md,
+        tokenize = 'unicode61'
+      );
+      CREATE TABLE tasks (
+        id TEXT PRIMARY KEY,
+        channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+        number INTEGER NOT NULL,
+        source_message_id TEXT,
+        title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'todo',
+        creator_id TEXT NOT NULL,
+        assignee_id TEXT,
+        updated_at INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        UNIQUE (channel_id, number)
+      );
+      CREATE TABLE artifacts (
+        id TEXT PRIMARY KEY,
+        channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('markdown', 'html')),
+        current_version INTEGER NOT NULL DEFAULT 1,
+        created_by TEXT NOT NULL,
+        settled INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE artifact_versions (
+        artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+        version INTEGER NOT NULL,
+        file_path TEXT NOT NULL,
+        content_text TEXT NOT NULL,
+        note TEXT,
+        author_id TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (artifact_id, version)
+      );
+      CREATE TABLE artifact_comments (
+        id TEXT PRIMARY KEY,
+        artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+        version INTEGER NOT NULL,
+        author_id TEXT NOT NULL,
+        body_md TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE agent_channel_sessions (
+        agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+        channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+        native_session_id TEXT NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (agent_id, channel_id)
+      );
+      INSERT INTO channels (id, kind, slug, name, description, created_at)
+      VALUES ('ch_general', 'channel', 'general', 'general', '', 100);
+      INSERT INTO agents (id, handle, name, avatar_seed, runtime_id, cwd, native_session_id, created_at)
+      VALUES ('ag_legacy', 'legacybot', 'Legacy Bot', 'legacybot', 'claude', '/tmp', 'sess_legacy_gen', 100);
+      INSERT INTO agent_channel_sessions (agent_id, channel_id, native_session_id, updated_at)
+      VALUES ('ag_legacy', 'ch_general', 'sess_legacy_gen', 200);
+      PRAGMA user_version = 4;
+    `);
+    rawV4.close();
+
+    const migratedStore = new WorkspaceStore(
+      migDbPath,
+      join(migDir, "artifacts"),
+      join(migDir, "agent"),
+    );
+    cleanups.push(() => migratedStore.close());
+
+    const migratedAgent = migratedStore.getAgent("ag_legacy")!;
+    expect(migratedAgent.sessionIsolation).toBe("channel");
+    expect(migratedStore.getAgentSessionId("ag_legacy", "channel:ch_general")).toBe(
+      "sess_legacy_gen",
+    );
+    expect(migratedStore.listAgentSessions("ag_legacy")).toMatchObject([
+      {
+        scopeKey: "channel:ch_general",
+        scopeKind: "channel",
+        channelId: "ch_general",
+        channelSlug: "general",
+        nativeSessionId: "sess_legacy_gen",
+      },
+    ]);
+
+    // 2) Test none / channel / thread scope resolution, queueing, and concurrent thread execution
+    const { dir, store } = createTempWorkspace();
+    const general = store.getChannelBySlug("general")!;
+    const designCh = store.createChannel({ slug: "design", name: "design" });
+
+    const globalBot = store.createAgent({
+      handle: "globalbot",
+      name: "Global Bot",
+      runtimeId: "claude",
+      sessionIsolation: "none",
+      cwd: dir,
+    });
+    const channelBot = store.createAgent({
+      handle: "channelbot",
+      name: "Channel Bot",
+      runtimeId: "claude",
+      cwd: dir,
+    });
+    const threadBot = store.createAgent({
+      handle: "threadbot",
+      name: "Thread Bot",
+      runtimeId: "claude",
+      sessionIsolation: "thread",
+      cwd: dir,
+    });
+
+    expect(globalBot.sessionIsolation).toBe("none");
+    expect(channelBot.sessionIsolation).toBe("channel");
+    expect(threadBot.sessionIsolation).toBe("thread");
+
+    store.setChannelMembers(designCh.id, [globalBot.id, channelBot.id, threadBot.id]);
+
+    expect(
+      resolveAgentSessionScopeKey("none", {
+        channelId: general.id,
+        threadRootId: "msg_1",
+      }),
+    ).toBe("global");
+    expect(
+      resolveAgentSessionScopeKey("channel", {
+        channelId: general.id,
+        threadRootId: "msg_1",
+      }),
+    ).toBe(`channel:${general.id}`);
+    expect(
+      resolveAgentSessionScopeKey("thread", {
+        channelId: general.id,
+        threadRootId: "msg_1",
+      }),
+    ).toBe(`thread:${general.id}:msg_1`);
+    expect(
+      resolveAgentSessionScopeKey("thread", {
+        channelId: general.id,
+        threadRootId: null,
+        taskId: "tsk_1",
+      }),
+    ).toBe(`task:${general.id}:tsk_1`);
+    expect(
+      resolveAgentSessionScopeKey("thread", {
+        channelId: general.id,
+        threadRootId: null,
+        taskId: null,
+      }),
+    ).toBe(`channel:${general.id}`);
+
+    let replyInThreadPref = true;
+    const runner = new FakeTurnRunner(dir);
+    const router = new WakeRouter({
+      store,
+      runner,
+      getReplyInThread: () => replyInThreadPref,
+      callbacks: {
+        onMessageAdded: () => {},
+        onMessageUpdated: () => {},
+        onWorkingChanged: () => {},
+      },
+    });
+    router.configureBridge({
+      bridgeUrl: "http://127.0.0.1:9999",
+      bridgeToken: "tok",
+      cliBinDir: dir,
+      cliBinPath: CLI_PATH,
+    });
+
+    // 2a) "none" isolation serializes turns across different channels onto one "global" scope
+    let globalInFlight = 0;
+    let globalMaxConcurrent = 0;
+    runner.handler = async () => {
+      globalInFlight++;
+      globalMaxConcurrent = Math.max(globalMaxConcurrent, globalInFlight);
+      await new Promise((r) => setTimeout(r, 25));
+      globalInFlight--;
+      return { text: "Global reply", aborted: false, error: null };
+    };
+
+    const g1 = store.appendMessage({
+      channelId: general.id,
+      authorId: "me",
+      bodyMd: "First @globalbot",
+    });
+    const g2 = store.appendMessage({
+      channelId: designCh.id,
+      authorId: "me",
+      bodyMd: "Second @globalbot",
+    });
+    router.handleMessagePosted(g1);
+    router.handleMessagePosted(g2);
+    await router.drain();
+
+    expect(globalMaxConcurrent).toBe(1);
+    expect(runner.calls.map((c) => c.scopeKey)).toEqual(["global", "global"]);
+
+    // 2b) "thread" isolation runs two threads in the SAME channel concurrently, ref-counting workingByChannel
+    runner.calls.length = 0;
+    let releaseThreadA!: () => void;
+    let releaseThreadB!: () => void;
+    const gateA = new Promise<void>((r) => {
+      releaseThreadA = r;
+    });
+    const gateB = new Promise<void>((r) => {
+      releaseThreadB = r;
+    });
+    let threadStartedCount = 0;
+    let bothStartedResolve!: () => void;
+    const bothStarted = new Promise<void>((r) => {
+      bothStartedResolve = r;
+    });
+
+    runner.handler = async (req) => {
+      threadStartedCount++;
+      if (threadStartedCount === 2) bothStartedResolve();
+      if (req.threadRootId === tMsgA.id) {
+        await gateA;
+      } else if (req.threadRootId === tMsgB.id) {
+        await gateB;
+      }
+      return { text: `Done ${req.scopeKey}`, aborted: false, error: null };
+    };
+
+    const tMsgA = store.appendMessage({
+      channelId: general.id,
+      authorId: "me",
+      bodyMd: "Investigate auth flow @threadbot",
+    });
+    const tMsgB = store.appendMessage({
+      channelId: general.id,
+      authorId: "me",
+      bodyMd: "Optimize SQLite query @threadbot",
+    });
+
+    router.handleMessagePosted(tMsgA);
+    router.handleMessagePosted(tMsgB);
+    await bothStarted;
+
+    expect(router.getLiveStreams()).toHaveLength(2);
+    expect(
+      router
+        .getLiveStreams()
+        .map((s) => s.sessionScopeKey)
+        .sort(),
+    ).toEqual(
+      [`thread:${general.id}:${tMsgA.id}`, `thread:${general.id}:${tMsgB.id}`].sort(),
+    );
+    expect(router.getWorkingByChannel()[general.id]).toEqual([threadBot.id]);
+
+    // Finish Thread A while Thread B is still running -> workingByChannel must still keep threadBot!
+    releaseThreadA();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(router.getLiveStreams()).toHaveLength(1);
+    expect(router.getWorkingByChannel()[general.id]).toEqual([threadBot.id]);
+
+    // Finish Thread B -> workingByChannel clears cleanly
+    releaseThreadB();
+    await router.drain();
+    expect(router.getLiveStreams()).toHaveLength(0);
+    expect(router.getWorkingByChannel()[general.id]).toBeUndefined();
+
+    // Follow-up reply inside Thread A reuses Thread A's exact scopeKey
+    runner.calls.length = 0;
+    runner.handler = async () => ({ text: "Follow-up done", aborted: false, error: null });
+    const tMsgAReply = store.appendMessage({
+      channelId: general.id,
+      threadRootId: tMsgA.id,
+      authorId: "me",
+      bodyMd: "One more check @threadbot",
+    });
+    router.handleMessagePosted(tMsgAReply);
+    await router.drain();
+    expect(runner.calls[0]?.scopeKey).toBe(`thread:${general.id}:${tMsgA.id}`);
+
+    // Unthreaded DM messages and unthreaded channel messages (when replyInThread=false) share main channel session
+    runner.calls.length = 0;
+    const dmThreadBot = store.openDm(threadBot.id);
+    const dmTopMsg = store.appendMessage({
+      channelId: dmThreadBot.id,
+      authorId: "me",
+      bodyMd: "Quick DM question",
+    });
+    replyInThreadPref = false;
+    const unthreadedChMsg = store.appendMessage({
+      channelId: general.id,
+      authorId: "me",
+      bodyMd: "Top-level channel question @threadbot",
+    });
+    router.handleMessagePosted(dmTopMsg);
+    router.handleMessagePosted(unthreadedChMsg);
+    await router.drain();
+    expect(runner.calls.map((c) => c.scopeKey)).toEqual([
+      `channel:${dmThreadBot.id}`,
+      `channel:${general.id}`,
+    ]);
+
+    // 3) Scoped session persistence, per-thread reset, message/task delete cleanup, and reset-all when changing sessionIsolation
+    const task1 = store.createTask({
+      channelId: general.id,
+      title: "Refactor session pool",
+      assigneeId: threadBot.id,
+    });
+    store.setAgentSessionId({
+      agentId: threadBot.id,
+      scopeKey: `thread:${general.id}:${tMsgA.id}`,
+      channelId: general.id,
+      threadRootId: tMsgA.id,
+      nativeSessionId: "sess_thread_A",
+    });
+    store.setAgentSessionId({
+      agentId: threadBot.id,
+      scopeKey: `thread:${general.id}:${tMsgB.id}`,
+      channelId: general.id,
+      threadRootId: tMsgB.id,
+      nativeSessionId: "sess_thread_B",
+    });
+    store.setAgentSessionId({
+      agentId: threadBot.id,
+      scopeKey: `task:${general.id}:${task1.id}`,
+      channelId: general.id,
+      taskId: task1.id,
+      nativeSessionId: "sess_task_1",
+    });
+    store.setAgentRuntimeState(threadBot.id, { nativeSessionId: "sess_task_1" });
+
+    const listed = store.listAgentSessions(threadBot.id);
+    expect(listed).toHaveLength(3);
+    expect(listed.find((b) => b.scopeKind === "task")?.taskRef).toBe("#general:#1");
+    expect(
+      listed.find((b) => b.threadRootId === tMsgA.id)?.threadPreview,
+    ).toContain("Investigate auth flow");
+
+    // Resetting only Thread A leaves Thread B and Task #1 untouched
+    store.clearAgentSessions(threadBot.id, `thread:${general.id}:${tMsgA.id}`);
+    expect(store.listAgentSessions(threadBot.id)).toHaveLength(2);
+
+    // Deleting Task #1 cleans up its task session row
+    store.deleteTask(task1.id);
+    expect(store.listAgentSessions(threadBot.id)).toHaveLength(1);
+
+    // Switching sessionIsolation resets and clears all remaining stored session bindings + nativeSessionId
+    const switched = store.updateAgent({
+      id: threadBot.id,
+      sessionIsolation: "none",
+    });
+    expect(switched.sessionIsolation).toBe("none");
+    expect(switched.nativeSessionId).toBeNull();
+    expect(store.listAgentSessions(threadBot.id)).toHaveLength(0);
   });
 
   it("summarizes full-stream OAR usage across >800 lines, live Claude message_deltas, multiple sessions/restarts, and persists user avatar prefs", () => {
