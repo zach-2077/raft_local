@@ -133,7 +133,7 @@ describe("RaftLocal core storage, wake router, and CLI bridge", () => {
     expect(detectMentionTrigger("@")).toEqual({ marker: "@", query: "", start: 0 });
     expect(detectMentionTrigger("hello @te")).toEqual({ marker: "@", query: "te", start: 6 });
     expect(detectMentionTrigger("帮我看看@arch")).toEqual({ marker: "@", query: "arch", start: 4 });
-    expect(detectMentionTrigger("zach@airwallex.com")).toBeNull();
+    expect(detectMentionTrigger("zach@example.com")).toBeNull();
     expect(detectMentionTrigger("hello @test next")).toBeNull();
 
     const sampleAgents: AgentProfile[] = [

@@ -6,7 +6,7 @@ All channels, threads, direct messages, task boards, multi-version artifacts, an
 
 ## Installation
 
-Download the latest Apple Silicon `.dmg` from the [GitLab Releases page](https://gitlab.awx.im/zach.zhou/raft_local/-/releases) and drag `RaftLocal.app` into `/Applications`.
+Download the latest Apple Silicon `.dmg` from the [GitHub Releases page](https://github.com/zach-2077/raft_local/releases) and drag `RaftLocal.app` into `/Applications`.
 
 Because internal builds are unsigned, clear macOS quarantine once if Gatekeeper prompts on first launch:
 

@@ -16,7 +16,7 @@ description: RaftLocal project workflow and automatic git commit rules
 
 ## Verification Before Committing
 
-Run these checks from `/Users/zach.zhou/code/zach/raft_local` before committing code changes:
+Run these checks from the repository root before committing code changes:
 
 ```bash
 pnpm check
