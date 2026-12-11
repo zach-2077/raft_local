@@ -25,7 +25,6 @@ export type RailDestination =
 export type RightColumnState =
   | { kind: "thread"; rootMessageId: string }
   | { kind: "channel_tasks" }
-  | { kind: "task_detail"; taskId: string }
   | { kind: "artifact"; artifactId: string }
   | { kind: "agent_profile"; agentId: string }
   | { kind: "channel_details" }
@@ -52,7 +51,6 @@ interface WorkspaceState {
 
   messagesByChannel: Record<string, ChatMessage[]>;
   threadMessagesByRoot: Record<string, ChatMessage[]>;
-  taskMessagesByTask: Record<string, ChatMessage[]>;
   stepsByAgent: Record<string, AgentActivityStep[]>;
   artifactDetails: Record<string, ArtifactDetail>;
   activityFeed: ActivityFeedEntry[];
@@ -124,7 +122,6 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
   messagesByChannel: {},
   threadMessagesByRoot: {},
-  taskMessagesByTask: {},
   stepsByAgent: {},
   artifactDetails: {},
   activityFeed: [],
@@ -174,7 +171,6 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         const rc = get().rightColumn;
         const nextRightColumn =
           (rc?.kind === "agent_profile" && !s.agents.some((a) => a.id === rc.agentId)) ||
-          (rc?.kind === "task_detail" && !s.tasks.some((t) => t.id === rc.taskId)) ||
           (rc?.kind === "artifact" && !s.artifacts.some((a) => a.id === rc.artifactId))
             ? null
             : rc;
@@ -217,15 +213,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         }
       } else if (ev.type === "message_added" || ev.type === "message_updated") {
         const m = ev.message;
-        if (m.taskId) {
-          void window.raftLocal
-            .listMessages(m.channelId, { taskId: m.taskId })
-            .then((msgs) => {
-              set((state) => ({
-                taskMessagesByTask: { ...state.taskMessagesByTask, [m.taskId!]: msgs },
-              }));
-            });
-        } else if (m.threadRootId) {
+        if (m.threadRootId) {
           void window.raftLocal
             .listMessages(m.channelId, { threadRootId: m.threadRootId })
             .then((msgs) => {
@@ -259,15 +247,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         if (rc?.kind === "thread" && rc.rootMessageId === ev.messageId) {
           set({ rightColumn: null });
         }
-        if (ev.taskId) {
-          void window.raftLocal
-            .listMessages(ev.channelId, { taskId: ev.taskId })
-            .then((msgs) => {
-              set((state) => ({
-                taskMessagesByTask: { ...state.taskMessagesByTask, [ev.taskId!]: msgs },
-              }));
-            });
-        } else if (ev.threadRootId) {
+        if (ev.threadRootId) {
           void window.raftLocal
             .listMessages(ev.channelId, { threadRootId: ev.threadRootId })
             .then((msgs) => {
@@ -309,6 +289,19 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         });
         const activeCh = get().activeChannelId;
         if (activeCh) void get().loadChannelMessages(activeCh);
+        const rootId = ev.task.sourceMessageId;
+        if (rootId && get().threadMessagesByRoot[rootId]) {
+          void window.raftLocal
+            .listMessages(ev.task.channelId, { threadRootId: rootId })
+            .then((msgs) => {
+              set((state) => ({
+                threadMessagesByRoot: {
+                  ...state.threadMessagesByRoot,
+                  [rootId]: msgs,
+                },
+              }));
+            });
+        }
       } else if (ev.type === "artifact_updated") {
         set((state) => {
           const exists = state.artifacts.some((a) => a.id === ev.artifact.id);
@@ -380,14 +373,16 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   },
 
   async openTaskDetail(taskId) {
-    const task = get().tasks.find((t) => t.id === taskId);
-    set({ rightColumn: { kind: "task_detail", taskId } });
-    if (task) {
-      const msgs = await window.raftLocal.listMessages(task.channelId, { taskId: task.id });
-      set((state) => ({
-        taskMessagesByTask: { ...state.taskMessagesByTask, [task.id]: msgs },
-      }));
+    let task = get().tasks.find((t) => t.id === taskId);
+    if (!task) {
+      const all = await window.raftLocal.listTasks();
+      task = all.find((t) => t.id === taskId);
     }
+    if (!task?.sourceMessageId) return;
+    if (get().activeChannelId !== task.channelId) {
+      await get().selectChannel(task.channelId);
+    }
+    await get().openThread(task.sourceMessageId);
   },
 
   async openArtifact(artifactId) {

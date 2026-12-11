@@ -94,6 +94,7 @@ export function createMainWindow(store?: WorkspaceStore): BrowserWindow {
               let mediaProtocolOk = false;
               let threadPanelWidth = 0;
               let threadSingleScroller = false;
+              let taskThreadUnifiedOk = false;
               let profilePanelWidth = 0;
               let newChannelInitialAgents = -1;
 
@@ -179,6 +180,43 @@ export function createMainWindow(store?: WorkspaceStore): BrowserWindow {
                     : 0;
                   threadSingleScroller = threadViewports === 1 && nestedPanelViewports === 0;
                 }
+
+                // Verify standalone task auto-posts a channel root message and opens in unified Thread panel
+                const smokeTask = await window.raftLocal.createTask({
+                  channelId: "ch_general",
+                  title: "Smoke Task Thread",
+                  description: "Verify unified task thread panel",
+                });
+                await sleep(120);
+                const taskBadge = document.querySelector('[data-testid="message-task-badge"]');
+                if (taskBadge) {
+                  taskBadge.click();
+                  await sleep(120);
+                  const tpTask = document.querySelector('[data-slot="thread-panel-root"]');
+                  const inReviewBtn = tpTask?.querySelector('[data-testid="task-status-in_review"]');
+                  const inProgBtn = tpTask?.querySelector('[data-testid="task-status-in_progress"]');
+                  if (inReviewBtn && inProgBtn) {
+                    inReviewBtn.click();
+                    await sleep(80);
+                    const afterReview = (await window.raftLocal.listTasks("ch_general")).find(
+                      (t) => t.id === smokeTask.id,
+                    );
+                    inProgBtn.click();
+                    await sleep(80);
+                    const afterBackward = (await window.raftLocal.listTasks("ch_general")).find(
+                      (t) => t.id === smokeTask.id,
+                    );
+                    const tpViewports = tpTask.querySelectorAll('[data-slot="message-list-viewport"]').length;
+                    const tpNested = tpTask.querySelectorAll('[data-slot="panel-scroll-viewport"]').length;
+                    taskThreadUnifiedOk =
+                      Boolean(smokeTask.sourceMessageId) &&
+                      afterReview?.status === "in_review" &&
+                      afterBackward?.status === "in_progress" &&
+                      tpViewports === 1 &&
+                      tpNested === 0;
+                  }
+                }
+                await window.raftLocal.deleteTask(smokeTask.id);
 
                 // Switch to #fresh-room (where @testbot is NOT a member) and confirm @te does NOT suggest @testbot
                 const roomSidebarItems = Array.from(
@@ -314,6 +352,7 @@ export function createMainWindow(store?: WorkspaceStore): BrowserWindow {
                   fontTypographyOk &&
                   headerAligned &&
                   threadSingleScroller &&
+                  taskThreadUnifiedOk &&
                   threadPanelWidth > 250 &&
                   profilePanelWidth > 250 &&
                   agentsAfterDelete === 0,
@@ -336,6 +375,7 @@ export function createMainWindow(store?: WorkspaceStore): BrowserWindow {
                 headerAligned,
                 headerCenterDelta,
                 threadSingleScroller,
+                taskThreadUnifiedOk,
                 threadPanelWidth,
                 profilePanelWidth,
                 agentsAfterDelete,

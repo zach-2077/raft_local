@@ -64,18 +64,12 @@ export function ChannelView() {
   const messages = activeChannelId ? (messagesByChannel[activeChannelId] ?? []) : [];
   const liveStreams = activeChannelId
     ? allLiveStreams.filter(
-        (st) =>
-          st.channelId === activeChannelId &&
-          st.threadRootId === null &&
-          st.taskId === null,
+        (st) => st.channelId === activeChannelId && st.threadRootId === null,
       )
     : [];
   const threadLiveStreams = activeChannelId
     ? allLiveStreams.filter(
-        (st) =>
-          st.channelId === activeChannelId &&
-          st.threadRootId !== null &&
-          st.taskId === null,
+        (st) => st.channelId === activeChannelId && st.threadRootId !== null,
       )
     : [];
 

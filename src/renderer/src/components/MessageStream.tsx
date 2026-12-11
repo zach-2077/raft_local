@@ -570,6 +570,7 @@ export function MessageStream({
                         {msg.linkedTasks.map((tItem) => (
                           <Badge
                             key={tItem.id}
+                            data-testid="message-task-badge"
                             variant={
                               tItem.status === "done"
                                 ? "success"

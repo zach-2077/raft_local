@@ -157,8 +157,6 @@ export function RightSideColumn() {
       return <ThreadColumn rootMessageId={rightColumn.rootMessageId} />;
     case "channel_tasks":
       return <ChannelTasksColumn />;
-    case "task_detail":
-      return <TaskDetailColumn taskId={rightColumn.taskId} />;
     case "artifact":
       return <ArtifactColumn artifactId={rightColumn.artifactId} />;
     case "agent_profile":
@@ -168,10 +166,20 @@ export function RightSideColumn() {
   }
 }
 
+const THREAD_TASK_STATUSES: TaskStatus[] = [
+  "backlog",
+  "todo",
+  "in_progress",
+  "in_review",
+  "done",
+  "closed",
+];
+
 function ThreadColumn({ rootMessageId }: { rootMessageId: string }) {
   const activeChannelId = useWorkspaceStore((s) => s.activeChannelId);
   const channels = useWorkspaceStore((s) => s.channels);
   const agents = useWorkspaceStore((s) => s.agents);
+  const tasks = useWorkspaceStore((s) => s.tasks);
   const threadMessages = useWorkspaceStore(
     (s) => s.threadMessagesByRoot[rootMessageId] ?? EMPTY_MESSAGES,
   );
@@ -188,24 +196,129 @@ function ThreadColumn({ rootMessageId }: { rootMessageId: string }) {
       ? agents.filter((a) => a.id === activeChannel.dmAgentId)
       : agents.filter((a) => Boolean(activeChannel?.memberIds.includes(a.id)));
 
+  const linkedTasks = tasks.filter((item) => item.sourceMessageId === rootMessageId);
+  const primaryTask = linkedTasks[0] ?? null;
+
+  const [editingTask, setEditingTask] = useState(false);
+  const [editTitle, setEditTitle] = useState("");
+  const [editDesc, setEditDesc] = useState("");
+
+  useEffect(() => {
+    setEditingTask(false);
+  }, [rootMessageId]);
+
+  useEffect(() => {
+    if (primaryTask) {
+      setEditTitle(primaryTask.title);
+      setEditDesc(primaryTask.description);
+    }
+  }, [primaryTask?.id, primaryTask?.title, primaryTask?.description]);
+
   const rootMsg = threadMessages[0] ?? null;
   const replies = threadMessages.slice(1);
-  const threadStreams = allLiveStreams.filter(
-    (st) => st.threadRootId === rootMessageId && st.taskId === null,
-  );
+  const threadStreams = allLiveStreams.filter((st) => st.threadRootId === rootMessageId);
   const threadEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     threadEndRef.current?.scrollIntoView({ block: "end" });
   }, [replies.length, threadStreams.length, rootMessageId]);
 
+  const toggleTaskAssignee = (actorId: string) => {
+    if (!primaryTask) return;
+    const nextIds = primaryTask.assigneeIds.includes(actorId)
+      ? primaryTask.assigneeIds.filter((id) => id !== actorId)
+      : [...primaryTask.assigneeIds, actorId];
+    void window.raftLocal.updateTask({
+      taskId: primaryTask.id,
+      assigneeIds: nextIds,
+    });
+  };
+
+  const trimmedRootBody = (rootMsg?.bodyMd ?? "").trim();
+  const trimmedTaskDesc = (primaryTask?.description ?? "").trim();
+  const showDistinctTaskDesc =
+    Boolean(primaryTask && trimmedTaskDesc) &&
+    trimmedTaskDesc !== trimmedRootBody &&
+    trimmedRootBody !== `**${primaryTask?.title ?? ""}**\n\n${trimmedTaskDesc}`;
+
   return (
     <ThreadPanelRoot className="flex h-full flex-col border-l border-line-seam">
       <ThreadPanelHeader>
         <ThreadPanelContent>
-          <ThreadPanelTitle>{t("线程", "Thread")}</ThreadPanelTitle>
+          <ThreadPanelTitle className="flex min-w-0 items-center gap-2">
+            {primaryTask ? (
+              <>
+                <TextMono size="meta">{primaryTask.ref}</TextMono>
+                <span className="truncate">{primaryTask.title}</span>
+              </>
+            ) : (
+              t("线程", "Thread")
+            )}
+          </ThreadPanelTitle>
         </ThreadPanelContent>
         <ThreadPanelActions>
+          {primaryTask ? (
+            <>
+              <PanelAction
+                aria-label={t("编辑任务", "Edit task")}
+                title={t("编辑任务标题与描述", "Edit task title and description")}
+                onClick={() => setEditingTask((v) => !v)}
+              >
+                <Pencil className="size-4" />
+              </PanelAction>
+              <PanelAction
+                aria-label={t("删除任务", "Delete task")}
+                title={t("移除此任务（保留线程对话）", "Delete task (keeps thread messages)")}
+                onClick={() => {
+                  void window.raftLocal.deleteTask(primaryTask.id);
+                }}
+              >
+                <Trash2 className="size-4" />
+              </PanelAction>
+              <PanelAction
+                aria-label={t("频道任务列表", "Channel tasks")}
+                title={t("打开频道任务列表", "Open channel tasks")}
+                onClick={() => setRightColumn({ kind: "channel_tasks" })}
+              >
+                <ListTodo className="size-4" />
+              </PanelAction>
+            </>
+          ) : rootMsg && activeChannelId ? (
+            <PanelAction
+              aria-label={t("转为任务", "Turn into task")}
+              title={t("将此线程转为任务", "Turn this thread into a task")}
+              onClick={() => {
+                const mentionedIds: string[] = [];
+                for (const m of rootMsg.mentions) {
+                  if (m === "me") continue;
+                  const found = channelAgents.find(
+                    (a) => a.handle.toLowerCase() === m.toLowerCase(),
+                  );
+                  if (found && !mentionedIds.includes(found.id)) {
+                    mentionedIds.push(found.id);
+                  }
+                }
+                if (
+                  mentionedIds.length === 0 &&
+                  activeChannel?.kind === "dm" &&
+                  activeChannel.dmAgentId
+                ) {
+                  mentionedIds.push(activeChannel.dmAgentId);
+                }
+                void window.raftLocal.createTask({
+                  channelId: activeChannelId,
+                  title:
+                    rootMsg.bodyMd.split("\n")[0]?.replace(/^\*\*|\*\*$/g, "").slice(0, 100) ||
+                    t("跟进任务", "Follow-up task"),
+                  description: rootMsg.bodyMd,
+                  sourceMessageId: rootMessageId,
+                  assigneeIds: mentionedIds,
+                });
+              }}
+            >
+              <ListTodo className="size-4" />
+            </PanelAction>
+          ) : null}
           <PanelAction
             aria-label={t("关闭线程", "Close thread")}
             title={t("关闭", "Close")}
@@ -215,6 +328,124 @@ function ThreadColumn({ rootMessageId }: { rootMessageId: string }) {
           </PanelAction>
         </ThreadPanelActions>
       </ThreadPanelHeader>
+
+      {primaryTask ? (
+        <div className="shrink-0 space-y-2 border-b border-line-seam p-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {THREAD_TASK_STATUSES.map((st) => (
+              <Button
+                key={st}
+                size="xs"
+                data-testid={`task-status-${st}`}
+                variant={primaryTask.status === st ? "accent" : "outline"}
+                onClick={() => {
+                  void window.raftLocal.updateTask({
+                    taskId: primaryTask.id,
+                    status: st,
+                  });
+                }}
+              >
+                {formatTaskStatusLabel(st, t)}
+              </Button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <TextMono size="meta" variant="note">
+              {t("指派给（可多选）：", "Assignees:")}
+            </TextMono>
+            <Badge
+              variant={primaryTask.assigneeIds.length === 0 ? "accent" : "default"}
+              appearance={primaryTask.assigneeIds.length === 0 ? "soft" : "outline"}
+              className="cursor-pointer"
+              onClick={() => {
+                void window.raftLocal.updateTask({
+                  taskId: primaryTask.id,
+                  assigneeIds: [],
+                });
+              }}
+            >
+              {t("未指派", "Unassigned")}
+            </Badge>
+            <Badge
+              variant={primaryTask.assigneeIds.includes("me") ? "you" : "default"}
+              appearance={primaryTask.assigneeIds.includes("me") ? "soft" : "outline"}
+              className="cursor-pointer"
+              onClick={() => toggleTaskAssignee("me")}
+            >
+              {t("你", "You")}
+            </Badge>
+            {channelAgents.map((ag) => {
+              const assigned = primaryTask.assigneeIds.includes(ag.id);
+              return (
+                <Badge
+                  key={ag.id}
+                  variant={assigned ? "information" : "default"}
+                  appearance={assigned ? "soft" : "outline"}
+                  className="cursor-pointer"
+                  onClick={() => toggleTaskAssignee(ag.id)}
+                >
+                  @{ag.handle}
+                </Badge>
+              );
+            })}
+          </div>
+
+          {editingTask ? (
+            <div className="space-y-2 pt-1">
+              <Input
+                placeholder={t("任务标题", "Task title")}
+                value={editTitle}
+                onChange={(e) => setEditTitle(e.target.value)}
+              />
+              <Textarea
+                rows={3}
+                placeholder={t(
+                  "详细描述（支持 Markdown）",
+                  "Description (Markdown supported)",
+                )}
+                value={editDesc}
+                onChange={(e) => setEditDesc(e.target.value)}
+              />
+              <div className="flex items-center gap-2">
+                <Button
+                  size="xs"
+                  variant="primary"
+                  disabled={!editTitle.trim()}
+                  onClick={() => {
+                    void window.raftLocal
+                      .updateTask({
+                        taskId: primaryTask.id,
+                        title: editTitle,
+                        description: editDesc,
+                      })
+                      .then(() => setEditingTask(false));
+                  }}
+                >
+                  {t("保存任务", "Save task")}
+                </Button>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() => setEditingTask(false)}
+                >
+                  {t("取消", "Cancel")}
+                </Button>
+              </div>
+            </div>
+          ) : showDistinctTaskDesc ? (
+            <Card>
+              <CardContent className="p-2.5">
+                <MarkdownView
+                  content={primaryTask.description}
+                  agents={agents}
+                  onClickAgent={(id) => void openAgentProfile(id)}
+                />
+              </CardContent>
+            </Card>
+          ) : null}
+        </div>
+      ) : null}
 
       <ThreadPanelBody className="min-h-0 flex-1">
         <MessageStream
@@ -261,12 +492,17 @@ function ThreadColumn({ rootMessageId }: { rootMessageId: string }) {
         <ThreadPanelFooter>
           <ChatComposer
             placeholder={
-              channelAgents.length > 0
+              primaryTask
                 ? t(
-                    "在线程中回复，@handle 可继续唤醒频道内的 Agent…",
-                    "Reply in thread, @handle to wake a channel Agent…",
+                    `在任务 ${primaryTask.ref} 线程中讨论（输入 @handle 指定唤醒某个 Agent，不加 @ 则唤醒全部指派 Agent）…`,
+                    `Discuss task ${primaryTask.ref} (@handle wakes a specific Agent; otherwise wakes assigned Agents)…`,
                   )
-                : t("在线程中回复…", "Reply in thread…")
+                : channelAgents.length > 0
+                  ? t(
+                      "在线程中回复，@handle 可继续唤醒频道内的 Agent…",
+                      "Reply in thread, @handle to wake a channel Agent…",
+                    )
+                  : t("在线程中回复…", "Reply in thread…")
             }
             agents={channelAgents}
             onSend={async (bodyMd, _asTask, attachments) => {
@@ -423,242 +659,6 @@ function ChannelTasksColumn() {
           )}
         </PanelScrollViewport>
       </PanelBody>
-    </Panel>
-  );
-}
-
-function TaskDetailColumn({ taskId }: { taskId: string }) {
-  const tasks = useWorkspaceStore((s) => s.tasks);
-  const channels = useWorkspaceStore((s) => s.channels);
-  const agents = useWorkspaceStore((s) => s.agents);
-  const taskMessages = useWorkspaceStore(
-    (s) => s.taskMessagesByTask[taskId] ?? EMPTY_MESSAGES,
-  );
-  const allLiveStreams = useWorkspaceStore((s) => s.liveStreams);
-  const setRightColumn = useWorkspaceStore((s) => s.setRightColumn);
-  const openAgentProfile = useWorkspaceStore((s) => s.openAgentProfile);
-  const { t } = useI18n();
-
-  const task = tasks.find((item) => item.id === taskId);
-  const [editingTask, setEditingTask] = useState(false);
-  const [editTitle, setEditTitle] = useState("");
-  const [editDesc, setEditDesc] = useState("");
-
-  useEffect(() => {
-    if (task) {
-      setEditTitle(task.title);
-      setEditDesc(task.description);
-    }
-  }, [task?.id, task?.title, task?.description]);
-
-  if (!task) return null;
-
-  const taskChannel = channels.find((c) => c.id === task.channelId) ?? null;
-  const channelAgents =
-    taskChannel?.kind === "dm" && taskChannel.dmAgentId
-      ? agents.filter((a) => a.id === taskChannel.dmAgentId)
-      : agents.filter((a) => Boolean(taskChannel?.memberIds.includes(a.id)));
-
-  const taskStreams = allLiveStreams.filter((st) => st.taskId === task.id);
-  const statuses: TaskStatus[] = [
-    "backlog",
-    "todo",
-    "in_progress",
-    "in_review",
-    "done",
-    "closed",
-  ];
-  const toggleAssignee = (actorId: string) => {
-    const nextIds = task.assigneeIds.includes(actorId)
-      ? task.assigneeIds.filter((id) => id !== actorId)
-      : [...task.assigneeIds, actorId];
-    void window.raftLocal.updateTask({
-      taskId: task.id,
-      assigneeIds: nextIds,
-    });
-  };
-
-  return (
-    <Panel className="flex h-full flex-col border-l border-line-seam">
-      <PanelHeader>
-        <PanelHeaderContent>
-          <PanelHeading>
-            <PanelTitle className="flex items-center gap-2">
-              <TextMono size="meta">{task.ref}</TextMono>
-              <span className="truncate">{task.title}</span>
-            </PanelTitle>
-          </PanelHeading>
-        </PanelHeaderContent>
-        <PanelActions>
-          <PanelAction
-            aria-label={t("编辑任务", "Edit task")}
-            title={t("编辑任务标题与描述", "Edit task title and description")}
-            onClick={() => setEditingTask((v) => !v)}
-          >
-            <Pencil className="size-4" />
-          </PanelAction>
-          <PanelAction
-            aria-label={t("删除任务", "Delete task")}
-            title={t("删除任务", "Delete task")}
-            onClick={() => {
-              void window.raftLocal.deleteTask(task.id).then(() => {
-                setRightColumn({ kind: "channel_tasks" });
-              });
-            }}
-          >
-            <Trash2 className="size-4" />
-          </PanelAction>
-          <PanelAction
-            aria-label={t("返回任务列表", "Back to tasks")}
-            title={t("返回任务列表", "Back to tasks")}
-            onClick={() => setRightColumn({ kind: "channel_tasks" })}
-          >
-            <ListTodo className="size-4" />
-          </PanelAction>
-          <PanelAction
-            aria-label={t("关闭", "Close")}
-            title={t("关闭", "Close")}
-            onClick={() => setRightColumn(null)}
-          >
-            <X className="size-4" />
-          </PanelAction>
-        </PanelActions>
-      </PanelHeader>
-
-      <div className="space-y-2 border-b border-line-seam p-3">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {statuses.map((st) => (
-            <Button
-              key={st}
-              size="xs"
-              data-testid={`task-status-${st}`}
-              variant={task.status === st ? "accent" : "outline"}
-              onClick={() => {
-                void window.raftLocal.updateTask({ taskId: task.id, status: st });
-              }}
-            >
-              {formatTaskStatusLabel(st, t)}
-            </Button>
-          ))}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          <TextMono size="meta" variant="note">
-            {t("指派给（可多选）：", "Assignees:")}
-          </TextMono>
-          <Badge
-            variant={task.assigneeIds.length === 0 ? "accent" : "default"}
-            appearance={task.assigneeIds.length === 0 ? "soft" : "outline"}
-            className="cursor-pointer"
-            onClick={() => {
-              void window.raftLocal.updateTask({ taskId: task.id, assigneeIds: [] });
-            }}
-          >
-            {t("未指派", "Unassigned")}
-          </Badge>
-          <Badge
-            variant={task.assigneeIds.includes("me") ? "you" : "default"}
-            appearance={task.assigneeIds.includes("me") ? "soft" : "outline"}
-            className="cursor-pointer"
-            onClick={() => toggleAssignee("me")}
-          >
-            {t("你", "You")}
-          </Badge>
-          {channelAgents.map((ag) => {
-            const assigned = task.assigneeIds.includes(ag.id);
-            return (
-              <Badge
-                key={ag.id}
-                variant={assigned ? "information" : "default"}
-                appearance={assigned ? "soft" : "outline"}
-                className="cursor-pointer"
-                onClick={() => toggleAssignee(ag.id)}
-              >
-                @{ag.handle}
-              </Badge>
-            );
-          })}
-        </div>
-
-        {editingTask ? (
-          <div className="space-y-2 pt-1">
-            <Input
-              placeholder={t("任务标题", "Task title")}
-              value={editTitle}
-              onChange={(e) => setEditTitle(e.target.value)}
-            />
-            <Textarea
-              rows={3}
-              placeholder={t("详细描述（支持 Markdown）", "Description (Markdown supported)")}
-              value={editDesc}
-              onChange={(e) => setEditDesc(e.target.value)}
-            />
-            <div className="flex items-center gap-2">
-              <Button
-                size="xs"
-                variant="primary"
-                disabled={!editTitle.trim()}
-                onClick={() => {
-                  void window.raftLocal
-                    .updateTask({
-                      taskId: task.id,
-                      title: editTitle,
-                      description: editDesc,
-                    })
-                    .then(() => setEditingTask(false));
-                }}
-              >
-                {t("保存任务", "Save task")}
-              </Button>
-              <Button
-                size="xs"
-                variant="outline"
-                onClick={() => setEditingTask(false)}
-              >
-                {t("取消", "Cancel")}
-              </Button>
-            </div>
-          </div>
-        ) : task.description ? (
-          <Card>
-            <CardContent className="p-2.5">
-              <MarkdownView
-                content={task.description}
-                agents={agents}
-                onClickAgent={(id) => void openAgentProfile(id)}
-              />
-            </CardContent>
-          </Card>
-        ) : null}
-      </div>
-
-      <PanelBody className="min-h-0 flex-1">
-        <MessageStream
-          messages={taskMessages}
-          agents={agents}
-          liveStreams={taskStreams}
-          showThreadButton={false}
-          onOpenAgent={(id) => void openAgentProfile(id)}
-        />
-      </PanelBody>
-
-      <PanelFooter>
-        <ChatComposer
-          placeholder={t(
-            `在任务 ${task.ref} 中讨论（输入 @handle 指定唤醒某个 Agent，不加 @ 则唤醒全部指派 Agent）…`,
-            `Discuss task ${task.ref} (@handle wakes a specific Agent; otherwise wakes assigned Agents)…`,
-          )}
-          agents={channelAgents}
-          onSend={async (bodyMd, _asTask, attachments) => {
-            await window.raftLocal.sendMessage({
-              channelId: task.channelId,
-              taskId: task.id,
-              bodyMd,
-              attachments,
-            });
-          }}
-        />
-      </PanelFooter>
     </Panel>
   );
 }
