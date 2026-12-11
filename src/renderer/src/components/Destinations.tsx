@@ -729,8 +729,8 @@ export function AgentsDestination() {
                       onClick={() => setCreateAgentOpen(true)}
                     >
                       {t(
-                        "立即创建（支持 Claude Code / Antigravity / Cursor 等）",
-                        "Create Agent (supports Claude Code, Antigravity, Cursor, Codex, Pi)",
+                        "立即创建（支持 Claude Code / Grok / Cursor / Codex 等）",
+                        "Create Agent (supports Claude Code, Cursor, Grok, Codex, Antigravity, Pi)",
                       )}
                     </Button>
                   </EmptyStateActions>
@@ -855,7 +855,10 @@ export function AgentsDestination() {
           <div className="space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <TextHeading level={4}>
-                {t("支持的 5 款本地运行时", "5 Supported Local Runtimes")}
+                {t(
+                  `支持的 ${String(runtimes.length)} 款本地运行时`,
+                  `${String(runtimes.length)} Supported Local Runtimes`,
+                )}
               </TextHeading>
               {refreshingRuntimes ? (
                 <TextMono size="meta" variant="note">

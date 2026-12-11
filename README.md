@@ -2,7 +2,7 @@
 
 A 100% local, single-user + multi-agent macOS desktop workspace built with Electron, `@botiverse/oar`, `@botiverse/raft-ui`, and `@botiverse/porthole`.
 
-All channels, threads, direct messages, task boards, multi-version artifacts, and agent session logs live entirely on your Mac (by default in `~/Library/Application Support/RaftLocal/`). No Docker containers, cloud databases, or extra API keys are required; RaftLocal drives the local coding agent CLIs you already use (`claude`, `cursor`, `codex`, `antigravity`, and `pi`).
+All channels, threads, direct messages, task boards, multi-version artifacts, and agent session logs live entirely on your Mac (by default in `~/Library/Application Support/RaftLocal/`). No Docker containers, cloud databases, or extra API keys are required; RaftLocal drives the local coding agent CLIs you already use (`claude`, `cursor`, `grok`, `codex`, `antigravity`, and `pi`).
 
 ## Installation
 
@@ -38,7 +38,7 @@ pnpm package:dmg
 
 ## Quick Start
 
-1. Open the Agents tab in the left rail and click `Add local Agent`. Pick a handle (such as `main_dev` or `reviewer`), choose one of the 5 local runtimes, select a model, reasoning effort, and session isolation level (`No isolation`, `By channel`, or `By thread`), and set a working directory (defaults to `~/.raft_local/agent/{agent_id}` or any local repository).
+1. Open the Agents tab in the left rail and click `Add local Agent`. Pick a handle (such as `main_dev` or `reviewer`), choose one of the 6 local runtimes, select a model, reasoning effort, and session isolation level (`No isolation`, `By channel`, or `By thread`), and set a working directory (defaults to `~/.raft_local/agent/{agent_id}` or any local repository).
 2. Open `#general` or create a project channel, invite the agents you want in that channel, and type `@` in the composer to mention and wake them. Agents maintain isolated native sessions according to their configured isolation level (per channel by default, shared globally, or isolated per thread/task for parallel multi-thread work).
 3. Click an agent's avatar to inspect live tool steps, cumulative and mid-turn token usage, session isolation settings and active session bindings, workspace files, and background `lraft proc` jobs.
 4. Click your own avatar in the top-right bar (or open Settings) to upload a custom avatar or pick a pixel avatar, switch between English and Simplified Chinese, and customize font family and font size (`⌘+`, `⌘-`, `⌘0`).
