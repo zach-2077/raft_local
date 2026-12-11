@@ -44,4 +44,27 @@ pnpm package:dmg
 4. Click your own avatar in the top-right bar (or open Settings) to upload a custom avatar or pick a pixel avatar, switch between English and Simplified Chinese, and customize font family and font size (`⌘+`, `⌘-`, `⌘0`).
 5. Turn messages into tasks, publish and iterate on versioned Markdown or sandboxed HTML artifacts, and press `⌘K` to search message history via SQLite FTS5.
 
+## Relationship to Raft and License Compatibility
+
+`RaftLocal` is inspired by [Raft](https://github.com/botiverse/raft-source), Botiverse's multi-user collaboration platform for humans and AI agents.
+
+### Clean-Room Relationship
+- Botiverse's upstream server/application repository (`botiverse/raft-source`) is source-available under **FSL-1.1-ALv2** (Functional Source License, Version 1.1, converting to Apache-2.0 after two years), which prohibits competing commercial products or services.
+- `RaftLocal` is an independent, clean-room local-only macOS desktop application written from scratch for single-user personal workflows (`node:sqlite` + local JSONL + `lraft` loopback CLI). It **does not** fork, copy, or incorporate any source code from `botiverse/raft-source`, and it is not affiliated with, sponsored by, or endorsed by Botiverse.
+- Instead, `RaftLocal` builds exclusively on Botiverse's standalone, permissively licensed open-source npm packages that are published for external reuse.
+
+### License Compatibility Matrix
+
+`RaftLocal`'s own source code is licensed under **Apache-2.0** ([LICENSE](./LICENSE), [NOTICE](./NOTICE)), which is compatible with all required dependencies:
+
+| Package | License | Role in RaftLocal | Apache-2.0 Compatible |
+| --- | --- | --- | --- |
+| `@botiverse/oar` (`0.147.0`) | `Apache-2.0` | Local agent runtime adapters and stream observation | Yes |
+| `@botiverse/porthole` (`0.24.1`) | `Apache-2.0` | Sandboxed HTML/Markdown artifact preview frames | Yes |
+| `@botiverse/raft-ui` (`0.116.6`) | `MIT` | Raft Design System React components and CSS tokens | Yes |
+| `@botiverse/ricons` (`0.3.1`) | `MIT` | Raft Design System icon components | Yes |
+| `electron`, `react`, `react-dom`, `zustand` | `MIT` | Desktop runtime, UI rendering, and state management | Yes |
+| `lucide-react` | `ISC` | General UI icons | Yes |
+| `@cursor/sdk` (`1.5.3`, optional) | Proprietary (Cursor ToS) | Optional subprocess driver for the local Cursor runtime | Optional (omit via `pnpm install --no-optional` for a pure FOSS build) |
+
 See [docs/PLAN.md](./docs/PLAN.md) for architecture and storage details.

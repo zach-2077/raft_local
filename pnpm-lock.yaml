@@ -20,9 +20,6 @@ importers:
       '@botiverse/ricons':
         specifier: 0.3.1
         version: 0.3.1(react@19.3.1)
-      '@cursor/sdk':
-        specifier: 1.5.3
-        version: 1.5.3(zod@4.6.7)
       lucide-react:
         specifier: ^1.46.0
         version: 1.89.0(@types/react@19.3.3)(react@19.3.1)
@@ -75,6 +72,10 @@ importers:
       vitest:
         specifier: ^4.1.11
         version: 4.1.12(@types/node@25.9.12)(vite@7.3.8(@types/node@25.9.12)(jiti@2.7.0)(lightningcss@1.33.0)(yaml@2.9.0))
+    optionalDependencies:
+      '@cursor/sdk':
+        specifier: 1.5.3
+        version: 1.5.3(zod@4.6.7)
 
 packages:
 
@@ -3634,6 +3635,7 @@ snapshots:
       '@cursor/sdk-linux-arm64': 1.5.3
       '@cursor/sdk-linux-x64': 1.5.3
       '@cursor/sdk-win32-x64': 1.5.3
+    optional: true
 
   '@dnd-kit/accessibility@3.1.1(react@19.3.1)':
     dependencies:
@@ -4330,11 +4332,13 @@ snapshots:
 
   '@standard-schema/spec@1.1.0': {}
 
-  '@statsig/client-core@3.31.0': {}
+  '@statsig/client-core@3.31.0':
+    optional: true
 
   '@statsig/js-client@3.31.0':
     dependencies:
       '@statsig/client-core': 3.31.0
+    optional: true
 
   '@szmarczak/http-timer@4.0.6':
     dependencies:

@@ -103,17 +103,20 @@ interface LiveSession {
 const STALL_AFTER_MS = 45_000;
 
 function buildSupportedRegistry(): RuntimeRegistry {
-  const cursor = createCursorRuntime({
-    execution: "subprocess",
-    sdkModule: import.meta.resolve("@cursor/sdk"),
-  });
-  return createRuntimeRegistry([
-    claudeRuntime,
-    cursor,
-    codexRuntime,
-    antigravityRuntime,
-    piRuntime,
-  ]);
+  const runtimes: Runtime[] = [claudeRuntime];
+  try {
+    const sdkModule = import.meta.resolve("@cursor/sdk");
+    runtimes.push(
+      createCursorRuntime({
+        execution: "subprocess",
+        sdkModule,
+      }),
+    );
+  } catch {
+    // @cursor/sdk is an optional proprietary dependency; skip if omitted (--no-optional)
+  }
+  runtimes.push(codexRuntime, antigravityRuntime, piRuntime);
+  return createRuntimeRegistry(runtimes);
 }
 
 export class OarAgentHost implements AgentTurnRunner {

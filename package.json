@@ -36,11 +36,13 @@
     "@botiverse/porthole": "0.24.1",
     "@botiverse/raft-ui": "0.116.6",
     "@botiverse/ricons": "0.3.1",
-    "@cursor/sdk": "1.5.3",
     "lucide-react": "^1.46.0",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
     "zustand": "^5.0.15"
+  },
+  "optionalDependencies": {
+    "@cursor/sdk": "1.5.3"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.3",
