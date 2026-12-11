@@ -1,33 +1,47 @@
 # RaftLocal
 
-纯本地、单真人 + 多本地 AI Agent 桌面协作工作台，基于 Electron、`@botiverse/oar`、`@botiverse/raft-ui` 与 `@botiverse/porthole` 构建。
+A 100% local, single-user + multi-agent macOS desktop workspace built with Electron, `@botiverse/oar`, `@botiverse/raft-ui`, and `@botiverse/porthole`.
 
-所有聊天频道、线程回复、任务看板、多版本协作产物（Artifacts）和 Agent 会话日志 100% 存储在你自己的电脑上（默认路径 `~/Library/Application Support/RaftLocal/`），无需 Docker、无需云端数据库、无需额外配置 API Key（直接复用本机已登录的 Claude Code、Cursor、Codex、Antigravity、Pi 五款运行时）。
+All channels, threads, direct messages, task boards, multi-version artifacts, and agent session logs live entirely on your Mac (by default in `~/Library/Application Support/RaftLocal/`). No Docker containers, cloud databases, or extra API keys are required; RaftLocal drives the local coding agent CLIs you already use (`claude`, `cursor`, `codex`, `antigravity`, and `pi`).
 
-## 常用命令
+## Installation
+
+Download the latest Apple Silicon `.dmg` from the [GitLab Releases page](https://gitlab.awx.im/zach.zhou/raft_local/-/releases) and drag `RaftLocal.app` into `/Applications`.
+
+Because internal builds are unsigned, clear macOS quarantine once if Gatekeeper prompts on first launch:
 
 ```bash
-# 安装依赖
-pnpm install
-
-# 启动本地桌面开发模式（支持渲染进程热更新）
-pnpm dev
-
-# 运行全量类型检查 + 自动化测试
-pnpm check
-
-# 构建生产包（主进程 + Preload + 渲染层 + lraft CLI）
-pnpm build
-
-# 打包 macOS 本地应用目录 (release/mac-arm64/RaftLocal.app)
-pnpm package:mac
+xattr -cr /Applications/RaftLocal.app
 ```
 
-## 快速上手
+## Development Commands
 
-1. 启动应用后，点击顶栏或侧边栏 `+ Agent`，填入 Handle（例如 `architect`、`coder`），选择本地运行时、模型和思考强度（工作目录默认自动分配 `~/.raft_local/agent/{agent_id}`，也可指定本机现成仓库）。
-2. 回到 `#general` 频道（或新建项目频道），在输入框输入 `@` 唤起候选列表补全 `@architect`，回车发送消息。
-3. 点击任意 Agent 头像可在右侧分栏查看实时 `Activity` 工具调用步骤、管理 `lraft proc` 后台进程、编辑配置、重置原生会话或删除 Agent。
-4. 点击消息右上角可将消息转为任务，或在频道顶栏开启 `Tasks` 贴纸开关、发布和迭代 Markdown/HTML `Artifacts`，按 `⌘K` 全局检索历史消息。
+```bash
+# Install dependencies
+pnpm install
 
-架构与设计细节见 [docs/PLAN.md](./docs/PLAN.md)。
+# Start local Electron development mode with renderer HMR
+pnpm dev
+
+# Run TypeScript checks (Node + Web) and the Vitest suite
+pnpm check
+
+# Build production bundles (main, preload, renderer, and lraft CLI)
+pnpm build
+
+# Package unpacked macOS app bundle (release/mac-arm64/RaftLocal.app)
+pnpm package:mac
+
+# Build distributable macOS Apple Silicon DMG (release/RaftLocal-<version>-arm64.dmg)
+pnpm package:dmg
+```
+
+## Quick Start
+
+1. Open the Agents tab in the left rail and click `Add local Agent`. Pick a handle (such as `main_dev` or `reviewer`), choose one of the 5 local runtimes, select a model and reasoning effort, and set a working directory (defaults to `~/.raft_local/agent/{agent_id}` or any local repository).
+2. Open `#general` or create a project channel, invite the agents you want in that channel, and type `@` in the composer to mention and wake them. Each agent maintains an isolated native runtime session per channel.
+3. Click an agent's avatar to inspect live tool steps, cumulative and mid-turn token usage, per-channel session bindings, workspace files, and background `lraft proc` jobs.
+4. Click your own avatar in the top-right bar (or open Settings) to upload a custom avatar or pick a pixel avatar, switch between English and Simplified Chinese, and customize font family and font size (`⌘+`, `⌘-`, `⌘0`).
+5. Turn messages into tasks, publish and iterate on versioned Markdown or sandboxed HTML artifacts, and press `⌘K` to search message history via SQLite FTS5.
+
+See [docs/PLAN.md](./docs/PLAN.md) for architecture and storage details.
