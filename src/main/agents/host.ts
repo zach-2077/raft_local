@@ -9,6 +9,7 @@ import {
   codexRuntime,
   createCursorRuntime,
   createRuntimeRegistry,
+  grokRuntime,
   installedSessionCapabilities,
   observeAgent,
   piRuntime,
@@ -125,7 +126,7 @@ function buildSupportedRegistry(): RuntimeRegistry {
   } catch {
     // @cursor/sdk is an optional proprietary dependency; skip if omitted (--no-optional)
   }
-  runtimes.push(codexRuntime, antigravityRuntime, piRuntime);
+  runtimes.push(grokRuntime, codexRuntime, antigravityRuntime, piRuntime);
   return createRuntimeRegistry(runtimes);
 }
 
@@ -726,10 +727,15 @@ export class OarAgentHost implements AgentTurnRunner {
     let session: Session;
     if (resumeId) {
       try {
-        session = await runtime.session(installation, {
-          ...baseOpts,
-          resume: resumeId,
-        });
+        const resumeOpts: SessionOptions =
+          runtime.id === "grok"
+            ? (() => {
+                // Grok retains the saved appendSystemPrompt on resume and rejects passing it alone.
+                const { appendSystemPrompt: _omit, ...rest } = baseOpts;
+                return { ...rest, resume: resumeId };
+              })()
+            : { ...baseOpts, resume: resumeId };
+        session = await runtime.session(installation, resumeOpts);
       } catch {
         // Native session missing or cwd changed: start fresh cleanly
         session = await runtime.session(installation, baseOpts);

@@ -1,6 +1,7 @@
 export const SUPPORTED_RUNTIME_IDS = [
   "claude",
   "cursor",
+  "grok",
   "codex",
   "antigravity",
   "pi",

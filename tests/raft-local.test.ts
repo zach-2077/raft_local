@@ -671,6 +671,7 @@ describe("RaftLocal core storage, wake router, and CLI bridge", () => {
     expect(runtimes.map((r) => r.id)).toEqual([
       "claude",
       "cursor",
+      "grok",
       "codex",
       "antigravity",
       "pi",
@@ -678,6 +679,9 @@ describe("RaftLocal core storage, wake router, and CLI bridge", () => {
 
     const claudeCatalog = await host.listModels("claude");
     expect(["ok", "unauthenticated", "unavailable"]).toContain(claudeCatalog.status);
+
+    const grokCatalog = await host.listModels("grok");
+    expect(["ok", "unauthenticated", "unavailable"]).toContain(grokCatalog.status);
 
     const piCatalog = await host.listModels("pi");
     expect(piCatalog.status).toBe("ok");
