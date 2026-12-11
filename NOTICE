@@ -5,16 +5,25 @@ Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this project except in compliance with the License.
 You may obtain a copy of the License at http://www.apache.org/licenses/LICENSE-2.0.
 
-Relationship & Non-Affiliation Notice
--------------------------------------
-RaftLocal is an independent, clean-room local-only macOS desktop application.
-It does not copy, fork, or incorporate source code from Botiverse's
-source-available `botiverse/raft-source` repository (FSL-1.1-ALv2), and is not
-affiliated with, sponsored by, or endorsed by Botiverse.
+Credits, Relationship to Raft & Non-Affiliation Notice
+------------------------------------------------------
+RaftLocal is heavily inspired by Raft (https://github.com/botiverse/raft-source)
+and the Raft Design System (https://github.com/botiverse/raft-design) created by
+Botiverse, adopting Raft's visual design system, workspace layout, and
+channel/thread/task/artifact agent collaboration concepts for a single-user
+local-only macOS desktop workflow.
 
-"Raft" and associated brand marks belong to Botiverse. Third-party runtime
-names and marks (Claude Code, Cursor, Codex, Antigravity, Pi) belong to their
-respective owners.
+To remain fully license-compatible under Apache-2.0, RaftLocal consumes
+Botiverse's standalone MIT and Apache-2.0 npm packages (`@botiverse/raft-ui`,
+`@botiverse/ricons`, `@botiverse/oar`, `@botiverse/porthole`) paired with its
+own local Electron + `node:sqlite` + JSONL backend, and does not copy, fork, or
+bundle source files from Botiverse's `botiverse/raft-source` repository
+(licensed under FSL-1.1-ALv2), nor operate as a competing commercial service.
+
+RaftLocal is an independent project and is not officially affiliated with,
+sponsored by, or endorsed by Botiverse. "Raft" and associated brand marks
+belong to Botiverse. Third-party runtime names and marks (Claude Code, Cursor,
+Codex, Antigravity, Pi) belong to their respective owners.
 
 Third-Party Open-Source Notices
 -------------------------------

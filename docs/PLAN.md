@@ -28,8 +28,9 @@
   - `@cursor/sdk`: `1.5.3` (optional proprietary subprocess driver under Cursor's Terms of Service; skipped automatically if omitted via `pnpm install --no-optional`)
 
 ### Relationship to Upstream Raft & Licensing
-- Upstream `botiverse/raft-source` is source-available under `FSL-1.1-ALv2`. `RaftLocal` does not copy, fork, or bundle any code from `botiverse/raft-source`.
-- `RaftLocal` is a clean-room `Apache-2.0` codebase built strictly on Botiverse's OSI open-source packages (`@botiverse/oar` and `@botiverse/porthole` under `Apache-2.0`; `@botiverse/raft-ui` and `@botiverse/ricons` under `MIT`), with full attribution and third-party notices preserved in root `LICENSE` and `NOTICE` files (and bundled into packaged builds via `electron-builder.yml`).
+- `RaftLocal` is heavily inspired by Botiverse's [Raft](https://github.com/botiverse/raft-source) and [Raft Design System](https://github.com/botiverse/raft-design), adopting Raft's workspace layout, channel/thread/task/artifact UX, and CLI-based agent collaboration model.
+- Upstream `botiverse/raft-source` (the multi-user server/cloud platform) is source-available under `FSL-1.1-ALv2`. To stay 100% license-compatible under `Apache-2.0`, `RaftLocal` does not copy, fork, or bundle source code from `botiverse/raft-source` and is strictly a single-user local desktop tool rather than a competing commercial service.
+- All visual design components, icons, runtime adapters, and artifact sandboxes are consumed through Botiverse's standalone OSI open-source packages (`@botiverse/oar` and `@botiverse/porthole` under `Apache-2.0`; `@botiverse/raft-ui` and `@botiverse/ricons` under `MIT`), paired with `RaftLocal`'s own `node:sqlite` + JSONL local backend, with full credits and upstream notices preserved in `LICENSE` and `NOTICE`.
 
 ## 3. Process Model and Data Flow
 

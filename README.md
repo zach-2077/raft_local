@@ -44,14 +44,14 @@ pnpm package:dmg
 4. Click your own avatar in the top-right bar (or open Settings) to upload a custom avatar or pick a pixel avatar, switch between English and Simplified Chinese, and customize font family and font size (`⌘+`, `⌘-`, `⌘0`).
 5. Turn messages into tasks, publish and iterate on versioned Markdown or sandboxed HTML artifacts, and press `⌘K` to search message history via SQLite FTS5.
 
-## Relationship to Raft and License Compatibility
+## Credits, Relationship to Raft, and Licensing
 
-`RaftLocal` is inspired by [Raft](https://github.com/botiverse/raft-source), Botiverse's multi-user collaboration platform for humans and AI agents.
+`RaftLocal` is deeply inspired by [Raft](https://github.com/botiverse/raft-source) and the [Raft Design System](https://github.com/botiverse/raft-design) created by [Botiverse](https://github.com/botiverse). Its workspace layout, visual aesthetic, channel/thread/task/artifact collaboration patterns, and CLI-driven agent coordination model are directly modeled on Raft's design.
 
-### Clean-Room Relationship
-- Botiverse's upstream server/application repository (`botiverse/raft-source`) is source-available under **FSL-1.1-ALv2** (Functional Source License, Version 1.1, converting to Apache-2.0 after two years), which prohibits competing commercial products or services.
-- `RaftLocal` is an independent, clean-room local-only macOS desktop application written from scratch for single-user personal workflows (`node:sqlite` + local JSONL + `lraft` loopback CLI). It **does not** fork, copy, or incorporate any source code from `botiverse/raft-source`, and it is not affiliated with, sponsored by, or endorsed by Botiverse.
-- Instead, `RaftLocal` builds exclusively on Botiverse's standalone, permissively licensed open-source npm packages that are published for external reuse.
+### Relationship to Upstream Raft
+- **What comes directly from Botiverse's open-source packages**: All UI components, typography/color tokens, and icons come from `@botiverse/raft-ui` and `@botiverse/ricons` (`MIT`, from `botiverse/raft-design`), local agent runtime adapters and stream observation come from `@botiverse/oar` (`Apache-2.0`), and sandboxed artifact previews come from `@botiverse/porthole` (`Apache-2.0`).
+- **How `RaftLocal` differs from `botiverse/raft-source`**: Upstream [botiverse/raft-source](https://github.com/botiverse/raft-source) is Botiverse's multi-user cloud/server collaboration platform licensed under **FSL-1.1-ALv2** (Functional Source License 1.1, converting to Apache-2.0 after two years, which restricts competing commercial products or hosted services). `RaftLocal` does not fork or copy source files from `botiverse/raft-source` and does not provide a multi-user server or competing commercial service; instead, it pairs Botiverse's `MIT` / `Apache-2.0` packages with a lightweight local-only Electron + `node:sqlite` + JSONL backend built specifically for one developer running local CLI agents on their own Mac.
+- **Non-affiliation**: `RaftLocal` is an independent personal/community project and is not officially affiliated with, sponsored by, or endorsed by Botiverse.
 
 ### License Compatibility Matrix
 
