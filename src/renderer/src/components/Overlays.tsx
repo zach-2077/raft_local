@@ -1310,7 +1310,7 @@ export function CreateTaskDialog() {
   );
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
-  const [assigneeId, setAssigneeId] = useState<string | null>(null);
+  const [assigneeIds, setAssigneeIds] = useState<string[]>([]);
 
   useEffect(() => {
     if (open && activeChannelId) {
@@ -1328,14 +1328,19 @@ export function CreateTaskDialog() {
   );
 
   useEffect(() => {
-    if (
-      assigneeId &&
-      assigneeId !== "me" &&
-      !channelAgents.some((a) => a.id === assigneeId)
-    ) {
-      setAssigneeId(null);
-    }
-  }, [assigneeId, channelAgents]);
+    setAssigneeIds((prev) => {
+      const filtered = prev.filter(
+        (id) => id === "me" || channelAgents.some((a) => a.id === id),
+      );
+      return filtered.length === prev.length ? prev : filtered;
+    });
+  }, [channelAgents]);
+
+  const toggleCreateAssignee = (actorId: string) => {
+    setAssigneeIds((prev) =>
+      prev.includes(actorId) ? prev.filter((id) => id !== actorId) : [...prev, actorId],
+    );
+  };
 
   const handleSubmit = async () => {
     if (!title.trim()) return;
@@ -1343,11 +1348,11 @@ export function CreateTaskDialog() {
       channelId,
       title,
       description,
-      assigneeId,
+      assigneeIds,
     });
     setTitle("");
     setDescription("");
-    setAssigneeId(null);
+    setAssigneeIds([]);
     setOpen(false);
     await openTaskDetail(task.id);
   };
@@ -1406,24 +1411,24 @@ export function CreateTaskDialog() {
             <Field>
               <FieldLabel>
                 {t(
-                  "指派给（仅限该频道内的成员，指派给 Agent 会立即唤醒它）",
-                  "Assignee (channel members only; assigning an Agent wakes it immediately)",
+                  "指派给（可多选该频道内的成员，指派的 Agent 会立即被唤醒）",
+                  "Assignees (multi-select channel members; assigned Agents wake immediately)",
                 )}
               </FieldLabel>
               <div className="flex flex-wrap items-center gap-1.5 pt-1">
                 <Button
                   type="button"
                   size="xs"
-                  variant={assigneeId === null ? "accent" : "outline"}
-                  onClick={() => setAssigneeId(null)}
+                  variant={assigneeIds.length === 0 ? "accent" : "outline"}
+                  onClick={() => setAssigneeIds([])}
                 >
                   {t("暂不指派", "Unassigned")}
                 </Button>
                 <Button
                   type="button"
                   size="xs"
-                  variant={assigneeId === "me" ? "accent" : "outline"}
-                  onClick={() => setAssigneeId("me")}
+                  variant={assigneeIds.includes("me") ? "accent" : "outline"}
+                  onClick={() => toggleCreateAssignee("me")}
                 >
                   {t("你", "You")}
                 </Button>
@@ -1432,8 +1437,8 @@ export function CreateTaskDialog() {
                     key={ag.id}
                     type="button"
                     size="xs"
-                    variant={assigneeId === ag.id ? "accent" : "outline"}
-                    onClick={() => setAssigneeId(ag.id)}
+                    variant={assigneeIds.includes(ag.id) ? "accent" : "outline"}
+                    onClick={() => toggleCreateAssignee(ag.id)}
                   >
                     @{ag.handle}
                   </Button>

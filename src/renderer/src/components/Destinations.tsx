@@ -269,6 +269,34 @@ export function ActivityDestination() {
   );
 }
 
+function toRaftUiTaskStatus(
+  s: TaskStatus,
+): "backlog" | "todo" | "in-progress" | "in-review" | "done" | "closed" {
+  if (s === "in_progress") return "in-progress";
+  if (s === "in_review") return "in-review";
+  return s;
+}
+
+function formatTaskStatusLabel(
+  s: TaskStatus,
+  t: (zh: string, en: string) => string,
+): string {
+  switch (s) {
+    case "backlog":
+      return t("待规划", "Backlog");
+    case "todo":
+      return t("待办", "Todo");
+    case "in_progress":
+      return t("进行中", "In progress");
+    case "in_review":
+      return t("审核中", "In review");
+    case "done":
+      return t("已完成", "Done");
+    case "closed":
+      return t("已关闭", "Closed");
+  }
+}
+
 export function TasksDestination() {
   const tasks = useWorkspaceStore((s) => s.tasks);
   const agents = useWorkspaceStore((s) => s.agents);
@@ -283,12 +311,16 @@ export function TasksDestination() {
   const boardColumns: Array<{ id: TaskStatus; label: string }> = [
     { id: "todo", label: t("待办", "Todo") },
     { id: "in_progress", label: t("进行中", "In progress") },
+    { id: "in_review", label: t("审核中", "In review") },
     { id: "done", label: t("已完成", "Done") },
     { id: "backlog", label: t("待规划", "Backlog") },
   ];
 
   const filtered = tasks.filter(
-    (item) => scope === "all" || item.assigneeId === "me" || item.creatorId === "me",
+    (item) =>
+      scope === "all" ||
+      item.assigneeIds.includes("me") ||
+      item.creatorId === "me",
   );
 
   const openTaskInContext = async (taskId: string, channelId: string) => {
@@ -375,7 +407,7 @@ export function TasksDestination() {
             </EmptyStateContent>
           </EmptyState>
         ) : view === "board" ? (
-          <TaskBoardRoot className="grid grid-cols-4 gap-3">
+          <TaskBoardRoot className="grid min-w-[960px] grid-cols-5 gap-3">
             {boardColumns.map((col) => {
               const colTasks = filtered.filter((item) => item.status === col.id);
               return (
@@ -387,7 +419,6 @@ export function TasksDestination() {
                   <TaskBoardColumnPanel>
                     <TaskBoardColumnItems className="space-y-2">
                       {colTasks.map((item) => {
-                        const ag = agents.find((a) => a.id === item.assigneeId);
                         return (
                           <TaskCard
                             key={item.id}
@@ -395,27 +426,27 @@ export function TasksDestination() {
                             onClick={() => void openTaskInContext(item.id, item.channelId)}
                           >
                             <TaskCardRow>
-                              <TaskCardStatus
-                                status={
-                                  item.status === "in_progress"
-                                    ? "in-progress"
-                                    : item.status
-                                }
-                              />
+                              <TaskCardStatus status={toRaftUiTaskStatus(item.status)} />
                               <TaskCardBody>
                                 <TaskCardTitle>{item.title}</TaskCardTitle>
-                                <TaskCardMeta className="flex items-center gap-1.5">
+                                <TaskCardMeta className="flex flex-wrap items-center gap-1.5">
                                   <TaskCardChannel>#{item.channelSlug}</TaskCardChannel>
                                   <TaskCardNumber>#{item.number}</TaskCardNumber>
-                                  {ag ? (
-                                    <Badge variant="information" appearance="soft">
-                                      @{ag.handle}
-                                    </Badge>
-                                  ) : item.assigneeId === "me" ? (
-                                    <Badge variant="you" appearance="soft">
-                                      {t("你", "You")}
-                                    </Badge>
-                                  ) : null}
+                                  {item.assigneeIds.map((aid) => {
+                                    if (aid === "me") {
+                                      return (
+                                        <Badge key={aid} variant="you" appearance="soft">
+                                          {t("你", "You")}
+                                        </Badge>
+                                      );
+                                    }
+                                    const ag = agents.find((a) => a.id === aid);
+                                    return ag ? (
+                                      <Badge key={aid} variant="information" appearance="soft">
+                                        @{ag.handle}
+                                      </Badge>
+                                    ) : null;
+                                  })}
                                 </TaskCardMeta>
                               </TaskCardBody>
                             </TaskCardRow>
@@ -430,7 +461,6 @@ export function TasksDestination() {
           </TaskBoardRoot>
         ) : (
           filtered.map((item) => {
-            const ag = agents.find((a) => a.id === item.assigneeId);
             return (
               <TaskCard
                 key={item.id}
@@ -438,22 +468,30 @@ export function TasksDestination() {
                 onClick={() => void openTaskInContext(item.id, item.channelId)}
               >
                 <TaskCardRow>
-                  <TaskCardStatus
-                    status={item.status === "in_progress" ? "in-progress" : item.status}
-                  />
+                  <TaskCardStatus status={toRaftUiTaskStatus(item.status)} />
                   <TaskCardBody>
                     <TaskCardTitle>{item.title}</TaskCardTitle>
-                    <TaskCardMeta className="flex items-center gap-2">
+                    <TaskCardMeta className="flex flex-wrap items-center gap-2">
                       <TaskCardChannel>#{item.channelSlug}</TaskCardChannel>
                       <TaskCardNumber>#{item.number}</TaskCardNumber>
                       <Badge variant="default" appearance="outline">
-                        {item.status}
+                        {formatTaskStatusLabel(item.status, t)}
                       </Badge>
-                      {ag ? (
-                        <Badge variant="information" appearance="soft">
-                          @{ag.handle}
-                        </Badge>
-                      ) : null}
+                      {item.assigneeIds.map((aid) => {
+                        if (aid === "me") {
+                          return (
+                            <Badge key={aid} variant="you" appearance="soft">
+                              {t("你", "You")}
+                            </Badge>
+                          );
+                        }
+                        const ag = agents.find((a) => a.id === aid);
+                        return ag ? (
+                          <Badge key={aid} variant="information" appearance="soft">
+                            @{ag.handle}
+                          </Badge>
+                        ) : null;
+                      })}
                     </TaskCardMeta>
                   </TaskCardBody>
                 </TaskCardRow>

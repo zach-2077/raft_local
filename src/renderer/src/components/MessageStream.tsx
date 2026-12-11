@@ -575,7 +575,9 @@ export function MessageStream({
                                 ? "success"
                                 : tItem.status === "in_progress"
                                   ? "busy"
-                                  : "default"
+                                  : tItem.status === "in_review"
+                                    ? "information"
+                                    : "default"
                             }
                             appearance="soft"
                             className="cursor-pointer"

@@ -286,12 +286,19 @@ export function ChannelView() {
               void openTaskDetail(taskId);
             }}
             onCreateTaskFromMessage={(msg) => {
-              const firstMention = msg.mentions.find((m) => m !== "me");
-              const mentionedChannelAgent = firstMention
-                ? channelAgents.find(
-                    (a) => a.handle.toLowerCase() === firstMention.toLowerCase(),
-                  )
-                : null;
+              const mentionedChannelAgentIds: string[] = [];
+              for (const m of msg.mentions) {
+                if (m === "me") continue;
+                const found = channelAgents.find(
+                  (a) => a.handle.toLowerCase() === m.toLowerCase(),
+                );
+                if (found && !mentionedChannelAgentIds.includes(found.id)) {
+                  mentionedChannelAgentIds.push(found.id);
+                }
+              }
+              if (mentionedChannelAgentIds.length === 0 && dmAgent) {
+                mentionedChannelAgentIds.push(dmAgent.id);
+              }
               void window.raftLocal
                 .createTask({
                   channelId: channel.id,
@@ -300,8 +307,7 @@ export function ChannelView() {
                     t("跟进任务", "Follow-up task"),
                   description: msg.bodyMd,
                   sourceMessageId: msg.id,
-                  assigneeId:
-                    mentionedChannelAgent?.id ?? (dmAgent ? dmAgent.id : null),
+                  assigneeIds: mentionedChannelAgentIds,
                 })
                 .then((task) => {
                   void openTaskDetail(task.id);

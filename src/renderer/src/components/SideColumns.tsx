@@ -114,15 +114,38 @@ const EMPTY_STEPS: AgentActivityStep[] = [];
 const NEXT_STATUS: Record<TaskStatus, TaskStatus> = {
   backlog: "todo",
   todo: "in_progress",
-  in_progress: "done",
+  in_progress: "in_review",
+  in_review: "done",
   done: "todo",
   closed: "todo",
 };
 
 function toRaftUiTaskStatus(
   s: TaskStatus,
-): "backlog" | "todo" | "in-progress" | "done" | "closed" {
-  return s === "in_progress" ? "in-progress" : s;
+): "backlog" | "todo" | "in-progress" | "in-review" | "done" | "closed" {
+  if (s === "in_progress") return "in-progress";
+  if (s === "in_review") return "in-review";
+  return s;
+}
+
+function formatTaskStatusLabel(
+  s: TaskStatus,
+  t: (zh: string, en: string) => string,
+): string {
+  switch (s) {
+    case "backlog":
+      return t("待规划", "Backlog");
+    case "todo":
+      return t("待办", "Todo");
+    case "in_progress":
+      return t("进行中", "In progress");
+    case "in_review":
+      return t("审核中", "In review");
+    case "done":
+      return t("已完成", "Done");
+    case "closed":
+      return t("已关闭", "Closed");
+  }
 }
 
 export function RightSideColumn() {
@@ -276,7 +299,7 @@ function ChannelTasksColumn() {
   const channelTasks = tasks.filter(
     (item) =>
       item.channelId === activeChannelId &&
-      (tab === "all" || item.assigneeId === "me" || item.creatorId === "me"),
+      (tab === "all" || item.assigneeIds.includes("me") || item.creatorId === "me"),
   );
 
   return (
@@ -338,13 +361,6 @@ function ChannelTasksColumn() {
             </EmptyState>
           ) : (
             channelTasks.map((item) => {
-              const assignedAgent = agents.find((a) => a.id === item.assigneeId);
-              const assignee =
-                item.assigneeId === "me"
-                  ? t("你", "You")
-                  : assignedAgent
-                    ? `@${assignedAgent.handle}`
-                    : t("未指派", "Unassigned");
               return (
                 <TaskCard
                   key={item.id}
@@ -364,11 +380,32 @@ function ChannelTasksColumn() {
                     />
                     <TaskCardBody>
                       <TaskCardTitle>{item.title}</TaskCardTitle>
-                      <TaskCardMeta className="flex items-center gap-2">
+                      <TaskCardMeta className="flex flex-wrap items-center gap-1.5">
                         <TaskCardNumber>#{item.number}</TaskCardNumber>
                         <Badge variant="default" appearance="outline">
-                          {assignee}
+                          {formatTaskStatusLabel(item.status, t)}
                         </Badge>
+                        {item.assigneeIds.length === 0 ? (
+                          <Badge variant="default" appearance="outline">
+                            {t("未指派", "Unassigned")}
+                          </Badge>
+                        ) : (
+                          item.assigneeIds.map((aid) => {
+                            if (aid === "me") {
+                              return (
+                                <Badge key={aid} variant="you" appearance="soft">
+                                  {t("你", "You")}
+                                </Badge>
+                              );
+                            }
+                            const assignedAgent = agents.find((a) => a.id === aid);
+                            return assignedAgent ? (
+                              <Badge key={aid} variant="information" appearance="soft">
+                                @{assignedAgent.handle}
+                              </Badge>
+                            ) : null;
+                          })
+                        )}
                         {item.replyCount > 0 ? (
                           <TextMono size="meta" variant="note">
                             {t(
@@ -423,7 +460,23 @@ function TaskDetailColumn({ taskId }: { taskId: string }) {
       : agents.filter((a) => Boolean(taskChannel?.memberIds.includes(a.id)));
 
   const taskStreams = allLiveStreams.filter((st) => st.taskId === task.id);
-  const statuses: TaskStatus[] = ["backlog", "todo", "in_progress", "done", "closed"];
+  const statuses: TaskStatus[] = [
+    "backlog",
+    "todo",
+    "in_progress",
+    "in_review",
+    "done",
+    "closed",
+  ];
+  const toggleAssignee = (actorId: string) => {
+    const nextIds = task.assigneeIds.includes(actorId)
+      ? task.assigneeIds.filter((id) => id !== actorId)
+      : [...task.assigneeIds, actorId];
+    void window.raftLocal.updateTask({
+      taskId: task.id,
+      assigneeIds: nextIds,
+    });
+  };
 
   return (
     <Panel className="flex h-full flex-col border-l border-line-seam">
@@ -478,53 +531,53 @@ function TaskDetailColumn({ taskId }: { taskId: string }) {
             <Button
               key={st}
               size="xs"
+              data-testid={`task-status-${st}`}
               variant={task.status === st ? "accent" : "outline"}
               onClick={() => {
                 void window.raftLocal.updateTask({ taskId: task.id, status: st });
               }}
             >
-              {st}
+              {formatTaskStatusLabel(st, t)}
             </Button>
           ))}
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
           <TextMono size="meta" variant="note">
-            {t("指派给：", "Assignee:")}
+            {t("指派给（可多选）：", "Assignees:")}
           </TextMono>
           <Badge
-            variant={task.assigneeId === null ? "accent" : "default"}
-            appearance={task.assigneeId === null ? "soft" : "outline"}
+            variant={task.assigneeIds.length === 0 ? "accent" : "default"}
+            appearance={task.assigneeIds.length === 0 ? "soft" : "outline"}
             className="cursor-pointer"
             onClick={() => {
-              void window.raftLocal.updateTask({ taskId: task.id, assigneeId: null });
+              void window.raftLocal.updateTask({ taskId: task.id, assigneeIds: [] });
             }}
           >
             {t("未指派", "Unassigned")}
           </Badge>
           <Badge
-            variant={task.assigneeId === "me" ? "you" : "default"}
-            appearance={task.assigneeId === "me" ? "soft" : "outline"}
+            variant={task.assigneeIds.includes("me") ? "you" : "default"}
+            appearance={task.assigneeIds.includes("me") ? "soft" : "outline"}
             className="cursor-pointer"
-            onClick={() => {
-              void window.raftLocal.updateTask({ taskId: task.id, assigneeId: "me" });
-            }}
+            onClick={() => toggleAssignee("me")}
           >
             {t("你", "You")}
           </Badge>
-          {channelAgents.map((ag) => (
-            <Badge
-              key={ag.id}
-              variant={task.assigneeId === ag.id ? "information" : "default"}
-              appearance={task.assigneeId === ag.id ? "soft" : "outline"}
-              className="cursor-pointer"
-              onClick={() => {
-                void window.raftLocal.updateTask({ taskId: task.id, assigneeId: ag.id });
-              }}
-            >
-              @{ag.handle}
-            </Badge>
-          ))}
+          {channelAgents.map((ag) => {
+            const assigned = task.assigneeIds.includes(ag.id);
+            return (
+              <Badge
+                key={ag.id}
+                variant={assigned ? "information" : "default"}
+                appearance={assigned ? "soft" : "outline"}
+                className="cursor-pointer"
+                onClick={() => toggleAssignee(ag.id)}
+              >
+                @{ag.handle}
+              </Badge>
+            );
+          })}
         </div>
 
         {editingTask ? (
@@ -592,8 +645,8 @@ function TaskDetailColumn({ taskId }: { taskId: string }) {
       <PanelFooter>
         <ChatComposer
           placeholder={t(
-            `在任务 ${task.ref} 中讨论（自动唤醒指派的频道内 Agent）…`,
-            `Discuss task ${task.ref} (wakes the assigned channel Agent)…`,
+            `在任务 ${task.ref} 中讨论（输入 @handle 指定唤醒某个 Agent，不加 @ 则唤醒全部指派 Agent）…`,
+            `Discuss task ${task.ref} (@handle wakes a specific Agent; otherwise wakes assigned Agents)…`,
           )}
           agents={channelAgents}
           onSend={async (bodyMd, _asTask, attachments) => {
