@@ -1,7 +1,7 @@
 {
   "name": "raft-local",
   "productName": "RaftLocal",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Local-only single-user multi-agent workspace built on @botiverse/oar and @botiverse/raft-ui",
   "license": "Apache-2.0",
