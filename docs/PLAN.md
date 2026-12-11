@@ -89,7 +89,7 @@ raft_local/
 │   │   ├── data-dir.ts          # User data directory and agent cwd resolution
 │   │   ├── shell-env.ts         # macOS login shell PATH synchronization
 │   │   ├── db/
-│   │   │   ├── schema.ts        # SQLite schema migrations (v5) and FTS5 triggers
+│   │   │   ├── schema.ts        # SQLite schema migrations (v6) and FTS5 triggers
 │   │   │   └── store.ts         # Transactional data access layer
 │   │   ├── sessions/
 │   │   │   └── jsonl-store.ts   # Raw OAR event log storage and full-stream/live token usage folding
@@ -136,7 +136,7 @@ raft_local/
 4. `channel_members`: `channel_id, actor_id ('me' | agent_id), last_seen_seq, muted`
 5. `messages`: `seq (INTEGER PRIMARY KEY AUTOINCREMENT), id, channel_id, thread_root_id, task_id, author_id, body_md, mentions_json, attachments_json, action_card_json, edited_at, created_at`
 6. `attachments`: `id, file_name, mime_type, size_bytes, file_path, created_at`
-7. `tasks`: `id, channel_id, number, source_message_id, title, description, status ('backlog' | 'todo' | 'in_progress' | 'done' | 'closed'), creator_id, assignee_id, updated_at, created_at`
+7. `tasks`: `id, channel_id, number, source_message_id, title, description, status ('backlog' | 'todo' | 'in_progress' | 'in_review' | 'done' | 'closed'), creator_id, assignee_id, assignees_json, updated_at, created_at`
 8. `artifacts`: `id, channel_id, title, kind ('markdown' | 'html'), current_version, created_by, settled, updated_at, created_at`
 9. `artifact_versions`: `artifact_id, version, file_path, content_text, note, author_id, created_at`
 10. `artifact_comments`: `id, artifact_id, version, author_id, body_md, created_at`
@@ -151,8 +151,8 @@ raft_local/
 - `lraft message send --target "#slug[:threadId]" [--body "..."] [--mention @handle]` (also accepts body via `stdin`)
 - `lraft message search <query>`
 - `lraft task list [--channel "#slug"]`
-- `lraft task create --target "#slug" [--message-id <id>] --title "..." [--assignee @handle]`
-- `lraft task update --ref "#slug:#N" [--status in_progress|done|todo|backlog|closed] [--assignee @handle]`
+- `lraft task create --target "#slug" [--message-id <id>] --title "..." [--assignee @handle]...`
+- `lraft task update --ref "#slug:#N" [--status backlog|todo|in_progress|in_review|done|closed] [--assignee @handle|none]...`
 - `lraft task delete --ref "#slug:#N"`
 - `lraft task view --ref "#slug:#N"` / `lraft task reply --ref "#slug:#N" [--body "..."]`
 - `lraft artifact publish --target "#slug" --title "..." --file <path> [--id <artifactId>] [--note "..."]`
