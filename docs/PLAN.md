@@ -60,7 +60,7 @@
 
 ### Wake Safety and Delivery Rules
 1. Channel membership enforcement: agents only wake in public channels they have been invited to (or in their 1:1 DM), when explicitly `@mentioned`, assigned a task, or commented on an artifact they authored.
-2. Configurable per-agent session isolation (`session_isolation` in `'none' | 'channel' | 'thread'`): `OarAgentHost`, `WakeRouter`, and `agent_sessions` bind native runtime sessions and turn queues per `(agent_id, scope_key)` — a single shared session across the workspace (`none`), an isolated session per channel/DM (`channel`, default), or an isolated session per thread/task (`thread`, enabling concurrent turns across multiple threads in the same channel while top-level messages share the channel's main session). Changing an agent's isolation level clears and resets its stored session bindings.
+2. Configurable per-agent session isolation (`session_isolation` in `'none' | 'channel' | 'thread'`): `OarAgentHost`, `WakeRouter`, and `agent_sessions` bind native runtime sessions and turn queues per `(agent_id, scope_key)` — a single shared session across the workspace (`none`), an isolated session per channel/DM (`channel`, default), or an isolated session per thread (`thread`, enabling concurrent turns across multiple threads/tasks in the same channel while top-level messages share the channel's main session). Every task is backed by a channel root message thread (`tasks.source_message_id`), so task discussions and thread replies share one unified conversation stream and session scope. Changing an agent's isolation level clears and resets its stored session bindings.
 3. Incremental cursor delivery: `channel_members` tracks `last_seen_seq` per `(channel_id, actor_id)` so wake prompts deliver unread context plus target thread/task coordinates.
 4. Loop breaker: `consecutive_agent_turns` pauses automatic agent-to-agent handoffs after 4 consecutive agent turns without human input and posts an interactive `Continue 4 more turns / Stop` card.
 5. Dual-path reply deduplication: if an agent posts via `lraft message send` during a turn, its final stdout is recorded only in `Activity` steps; if it finishes without calling the CLI, `WakeRouter` persists its stdout reply automatically (defaulting to the message's thread in public channels when `replyInThread` is enabled).
@@ -89,7 +89,7 @@ raft_local/
 │   │   ├── data-dir.ts          # User data directory and agent cwd resolution
 │   │   ├── shell-env.ts         # macOS login shell PATH synchronization
 │   │   ├── db/
-│   │   │   ├── schema.ts        # SQLite schema migrations (v6) and FTS5 triggers
+│   │   │   ├── schema.ts        # SQLite schema migrations (v7) and FTS5 triggers
 │   │   │   └── store.ts         # Transactional data access layer
 │   │   ├── sessions/
 │   │   │   └── jsonl-store.ts   # Raw OAR event log storage and full-stream/live token usage folding
@@ -136,7 +136,7 @@ raft_local/
 4. `channel_members`: `channel_id, actor_id ('me' | agent_id), last_seen_seq, muted`
 5. `messages`: `seq (INTEGER PRIMARY KEY AUTOINCREMENT), id, channel_id, thread_root_id, task_id, author_id, body_md, mentions_json, attachments_json, action_card_json, edited_at, created_at`
 6. `attachments`: `id, file_name, mime_type, size_bytes, file_path, created_at`
-7. `tasks`: `id, channel_id, number, source_message_id, title, description, status ('backlog' | 'todo' | 'in_progress' | 'in_review' | 'done' | 'closed'), creator_id, assignee_id, assignees_json, updated_at, created_at`
+7. `tasks`: `id, channel_id, number, source_message_id (thread root message id; auto-posted when created standalone), title, description, status ('backlog' | 'todo' | 'in_progress' | 'in_review' | 'done' | 'closed'), creator_id, assignee_id, assignees_json, updated_at, created_at`
 8. `artifacts`: `id, channel_id, title, kind ('markdown' | 'html'), current_version, created_by, settled, updated_at, created_at`
 9. `artifact_versions`: `artifact_id, version, file_path, content_text, note, author_id, created_at`
 10. `artifact_comments`: `id, artifact_id, version, author_id, body_md, created_at`
