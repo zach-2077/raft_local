@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   ActivityInboxControls,
   ActivityInboxPanel,
@@ -72,8 +72,10 @@ import {
   CheckCheck,
   Cpu,
   Dices,
+  ExternalLink,
   FileCode2,
   ListTodo,
+  LogIn,
   MessageSquare,
   MessageSquareReply,
   Pencil,
@@ -83,10 +85,18 @@ import {
   ShieldAlert,
   Trash2,
   Upload,
+  X,
 } from "lucide-react";
-import type { ActivityFeedEntry, TaskStatus, UiLanguage } from "@shared/models";
+import type {
+  ActivityFeedEntry,
+  RuntimeAuthStatusInfo,
+  RuntimeAvailability,
+  TaskStatus,
+  UiLanguage,
+} from "@shared/models";
 import { createPixelAvatarCandidates } from "@shared/pixel-avatar";
 import { ActorAvatar } from "./ActorAvatar";
+import { useRuntimeSignIn } from "./RuntimeConfigFields";
 import { useI18n } from "../i18n";
 import { useWorkspaceStore } from "../store/workspace";
 
@@ -591,6 +601,184 @@ export function ArtifactsDestination() {
   );
 }
 
+function RuntimeStatusCard({
+  rt,
+  auth,
+  refreshing,
+  resolvedMode,
+  onSignedIn,
+}: {
+  rt: RuntimeAvailability;
+  auth: RuntimeAuthStatusInfo | null;
+  refreshing: boolean;
+  resolvedMode: string;
+  onSignedIn: () => void;
+}) {
+  const { t } = useI18n();
+  const {
+    signingIn,
+    progress,
+    promptInput,
+    setPromptInput,
+    error,
+    startSignIn,
+    cancelSignIn,
+    submitPrompt,
+  } = useRuntimeSignIn(rt.id, () => onSignedIn());
+
+  const iconSrc = resolvedMode === "dark" ? rt.iconDark : rt.iconLight;
+  const needsSignIn = rt.available && Boolean(rt.canLogin) && auth?.state === "logged_out";
+
+  let subtitle = t("未安装", "Not installed");
+  if (refreshing) {
+    subtitle = t("检测中…", "Checking…");
+  } else if (rt.available) {
+    if (needsSignIn) {
+      subtitle = t("未登录", "Not signed in");
+    } else if (auth?.state === "logged_in" && auth.accountLabel) {
+      subtitle = `${rt.detail} · ${auth.accountLabel}`;
+    } else {
+      subtitle = rt.detail;
+    }
+  }
+
+  return (
+    <Card className={refreshing ? "opacity-75 transition-opacity" : "transition-opacity"}>
+      <CardContent className="space-y-2 p-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2.5">
+            {iconSrc ? (
+              <img src={iconSrc} alt="" className="size-4 shrink-0" />
+            ) : (
+              <Cpu className="size-4 shrink-0" />
+            )}
+            <div className="min-w-0">
+              <TextSans size="small" className="truncate">
+                {rt.label}
+              </TextSans>
+              <TextMono size="meta" variant="note" className="block truncate">
+                {subtitle}
+              </TextMono>
+            </div>
+          </div>
+
+          {refreshing ? (
+            <Spinner className="size-3.5 shrink-0" />
+          ) : signingIn ? (
+            <div className="flex shrink-0 items-center gap-1">
+              {progress?.authUrl ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  onClick={() => {
+                    if (progress.authUrl) {
+                      void window.raftLocal.openExternalUrl(progress.authUrl);
+                    }
+                  }}
+                >
+                  <ExternalLink className="mr-1 size-3" />
+                  {t("打开链接", "Open link")}
+                </Button>
+              ) : null}
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                data-testid={`runtime-card-cancel-${rt.id}`}
+                onClick={() => void cancelSignIn()}
+              >
+                <X className="mr-1 size-3" />
+                {t("取消", "Cancel")}
+              </Button>
+            </div>
+          ) : needsSignIn ? (
+            <div className="flex shrink-0 items-center gap-2">
+              <Button
+                type="button"
+                variant="primary"
+                size="xs"
+                data-testid={`runtime-card-signin-${rt.id}`}
+                onClick={() => void startSignIn()}
+              >
+                <LogIn className="mr-1 size-3" />
+                {t("登录", "Sign in")}
+              </Button>
+              <Status presence="offline" size="sm" />
+            </div>
+          ) : (
+            <Status presence={rt.available ? "online" : "offline"} size="sm" />
+          )}
+        </div>
+
+        {signingIn ? (
+          <div className="space-y-1.5 border-t border-line-seam pt-2">
+            <div className="flex items-center gap-1.5">
+              <Spinner className="size-3 shrink-0" />
+              <TextSans size="caption" variant="note">
+                {progress?.instructions ??
+                  t(
+                    `正在等待浏览器完成 ${rt.label} 登录…`,
+                    `Waiting for ${rt.label} browser sign-in…`,
+                  )}
+              </TextSans>
+            </div>
+            {progress?.userCode ? (
+              <div className="flex items-center gap-1.5">
+                <TextSans size="caption" variant="note">
+                  {t("验证码：", "Code:")}
+                </TextSans>
+                <TextMono
+                  size="meta"
+                  className="rounded bg-fill-subtle px-1.5 py-0.5 font-semibold"
+                >
+                  {progress.userCode}
+                </TextMono>
+              </div>
+            ) : null}
+            {progress?.promptMessage ? (
+              <div className="space-y-1">
+                <TextSans size="caption" className="block font-medium">
+                  {progress.promptMessage}
+                </TextSans>
+                <div className="flex items-center gap-1.5">
+                  <Input
+                    placeholder={
+                      progress.promptPlaceholder ??
+                      t("粘贴授权码…", "Paste authorization code…")
+                    }
+                    value={promptInput}
+                    onChange={(e) => setPromptInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        void submitPrompt();
+                      }
+                    }}
+                  />
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="xs"
+                    disabled={!promptInput.trim()}
+                    onClick={() => void submitPrompt()}
+                  >
+                    {t("提交", "Submit")}
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        ) : error ? (
+          <TextSans size="caption" className="block text-red-500">
+            {error}
+          </TextSans>
+        ) : null}
+      </CardContent>
+    </Card>
+  );
+}
+
 export function AgentsDestination() {
   const agents = useWorkspaceStore((s) => s.agents);
   const runtimes = useWorkspaceStore((s) => s.runtimes);
@@ -608,6 +796,28 @@ export function AgentsDestination() {
     total: number;
   } | null>(null);
   const [lastCheckedAt, setLastCheckedAt] = useState<number | null>(null);
+  const [authByRuntime, setAuthByRuntime] = useState<
+    Record<string, RuntimeAuthStatusInfo>
+  >({});
+
+  const refreshRuntimeAuth = useCallback((rtId: string) => {
+    void window.raftLocal
+      .getRuntimeAuthStatus(rtId)
+      .then((info) => {
+        setAuthByRuntime((prev) => ({ ...prev, [rtId]: info }));
+      })
+      .catch(() => {
+        // Ignore background auth probe error
+      });
+  }, []);
+
+  useEffect(() => {
+    for (const rt of runtimes) {
+      if (rt.available && rt.canLogin) {
+        refreshRuntimeAuth(rt.id);
+      }
+    }
+  }, [runtimes, refreshRuntimeAuth]);
 
   const handleRefreshRuntimes = async () => {
     if (refreshingRuntimes) return;
@@ -618,6 +828,11 @@ export function AgentsDestination() {
         window.raftLocal.refreshRuntimes(),
         new Promise((resolve) => window.setTimeout(resolve, 320)),
       ]);
+      for (const rt of list) {
+        if (rt.available && rt.canLogin) {
+          refreshRuntimeAuth(rt.id);
+        }
+      }
       const ready = list.filter((rt) => rt.available).length;
       setLastCheckedAt(Date.now());
       setRefreshSuccessInfo({ ready, total: list.length });
@@ -874,40 +1089,16 @@ export function AgentsDestination() {
               ) : null}
             </div>
             <div className="grid grid-cols-2 gap-2.5">
-              {runtimes.map((rt) => {
-                const iconSrc = resolvedMode === "dark" ? rt.iconDark : rt.iconLight;
-                return (
-                  <Card
-                    key={rt.id}
-                    className={refreshingRuntimes ? "opacity-75 transition-opacity" : "transition-opacity"}
-                  >
-                    <CardContent className="flex items-center justify-between p-3">
-                      <div className="flex items-center gap-2.5">
-                        {iconSrc ? (
-                          <img src={iconSrc} alt="" className="size-4 shrink-0" />
-                        ) : (
-                          <Cpu className="size-4 shrink-0" />
-                        )}
-                        <div>
-                          <TextSans size="small">{rt.label}</TextSans>
-                          <TextMono size="meta" variant="note">
-                            {refreshingRuntimes
-                              ? t("检测中…", "Checking…")
-                              : rt.available
-                                ? rt.detail
-                                : t("未安装", "Not installed")}
-                          </TextMono>
-                        </div>
-                      </div>
-                      {refreshingRuntimes ? (
-                        <Spinner className="size-3.5" />
-                      ) : (
-                        <Status presence={rt.available ? "online" : "offline"} size="sm" />
-                      )}
-                    </CardContent>
-                  </Card>
-                );
-              })}
+              {runtimes.map((rt) => (
+                <RuntimeStatusCard
+                  key={rt.id}
+                  rt={rt}
+                  auth={authByRuntime[rt.id] ?? null}
+                  refreshing={refreshingRuntimes}
+                  resolvedMode={resolvedMode}
+                  onSignedIn={() => refreshRuntimeAuth(rt.id)}
+                />
+              ))}
             </div>
           </div>
         </PanelScrollViewport>

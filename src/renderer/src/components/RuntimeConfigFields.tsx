@@ -18,9 +18,10 @@ import {
   TextSans,
   useTheme,
 } from "@botiverse/raft-ui";
-import { Check, Cpu, RefreshCw } from "lucide-react";
+import { Check, Cpu, ExternalLink, LogIn, RefreshCw, X } from "lucide-react";
 import type {
   RuntimeAvailability,
+  RuntimeLoginProgressEvent,
   RuntimeModelCatalog,
   RuntimeModelOption,
   SessionIsolationLevel,
@@ -37,6 +38,257 @@ export interface RuntimeConfigValue {
   effort: string | null;
   serviceTier: string | null;
   sessionIsolation: SessionIsolationLevel;
+}
+
+export function useRuntimeSignIn(
+  runtimeId: string,
+  onSignedIn?: (accountLabel: string | null) => void,
+) {
+  const [signingIn, setSigningIn] = useState(false);
+  const [progress, setProgress] = useState<RuntimeLoginProgressEvent | null>(null);
+  const [promptInput, setPromptInput] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSigningIn(false);
+    setProgress(null);
+    setPromptInput("");
+    setError(null);
+  }, [runtimeId]);
+
+  useEffect(() => {
+    if (!signingIn) return;
+    const unsub = window.raftLocal.subscribe((ev) => {
+      if (ev.type === "runtime_login_progress" && ev.progress.runtimeId === runtimeId) {
+        setProgress(ev.progress);
+      }
+    });
+    return unsub;
+  }, [signingIn, runtimeId]);
+
+  const startSignIn = useCallback(async () => {
+    setSigningIn(true);
+    setError(null);
+    setProgress(null);
+    setPromptInput("");
+    try {
+      const res = await window.raftLocal.loginRuntime(runtimeId);
+      if (res.status === "logged_in") {
+        setProgress(null);
+        onSignedIn?.(res.accountLabel);
+      } else if (res.status === "failed" || res.status === "unsupported") {
+        setError(res.detail ?? res.status);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSigningIn(false);
+    }
+  }, [runtimeId, onSignedIn]);
+
+  const cancelSignIn = useCallback(async () => {
+    await window.raftLocal.cancelRuntimeLogin(runtimeId);
+    setSigningIn(false);
+    setProgress(null);
+  }, [runtimeId]);
+
+  const submitPrompt = useCallback(async () => {
+    const trimmed = promptInput.trim();
+    if (!trimmed) return;
+    await window.raftLocal.submitRuntimeLoginInput(runtimeId, trimmed);
+    setPromptInput("");
+  }, [runtimeId, promptInput]);
+
+  return {
+    signingIn,
+    progress,
+    promptInput,
+    setPromptInput,
+    error,
+    startSignIn,
+    cancelSignIn,
+    submitPrompt,
+  };
+}
+
+export function RuntimeSignInBanner({
+  runtimeId,
+  runtimeLabel,
+  detail,
+  compact = false,
+  onSignedIn,
+}: {
+  runtimeId: string;
+  runtimeLabel: string;
+  detail?: string | null;
+  compact?: boolean;
+  onSignedIn?: (accountLabel: string | null) => void;
+}) {
+  const { t } = useI18n();
+  const {
+    signingIn,
+    progress,
+    promptInput,
+    setPromptInput,
+    error,
+    startSignIn,
+    cancelSignIn,
+    submitPrompt,
+  } = useRuntimeSignIn(runtimeId, onSignedIn);
+
+  if (!signingIn && compact) {
+    return (
+      <div className="flex items-center gap-1.5">
+        {error ? (
+          <TextSans size="caption" className="max-w-36 truncate text-red-500">
+            {error}
+          </TextSans>
+        ) : null}
+        <Button
+          type="button"
+          variant="primary"
+          size="xs"
+          data-testid={`runtime-signin-btn-${runtimeId}`}
+          onClick={() => void startSignIn()}
+        >
+          <LogIn className="mr-1 size-3" />
+          {t("登录", "Sign in")}
+        </Button>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      data-testid={`runtime-signin-box-${runtimeId}`}
+      className="space-y-2 rounded-lg border border-line-seam bg-fill-subtle p-2.5"
+    >
+      {!signingIn ? (
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0 space-y-0.5">
+            <TextSans size="caption" className="font-medium">
+              {t(
+                `${runtimeLabel} 需要先完成登录`,
+                `Sign in to ${runtimeLabel} to load models and run turns`,
+              )}
+            </TextSans>
+            {detail ? (
+              <TextSans size="caption" variant="note" className="block">
+                {detail}
+              </TextSans>
+            ) : null}
+            {error ? (
+              <TextSans size="caption" className="block text-red-500">
+                {error}
+              </TextSans>
+            ) : null}
+          </div>
+          <Button
+            type="button"
+            variant="primary"
+            size="xs"
+            className="shrink-0"
+            data-testid={`runtime-signin-btn-${runtimeId}`}
+            onClick={() => void startSignIn()}
+          >
+            <LogIn className="mr-1 size-3" />
+            {t(`登录 ${runtimeLabel}`, `Sign in to ${runtimeLabel}`)}
+          </Button>
+        </div>
+      ) : (
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <Spinner className="size-3.5 shrink-0" />
+              <TextSans size="caption" className="truncate font-medium">
+                {t(
+                  `正在浏览器中完成 ${runtimeLabel} 登录…`,
+                  `Waiting for ${runtimeLabel} sign-in in browser…`,
+                )}
+              </TextSans>
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
+              {progress?.authUrl ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  onClick={() => {
+                    if (progress.authUrl) {
+                      void window.raftLocal.openExternalUrl(progress.authUrl);
+                    }
+                  }}
+                >
+                  <ExternalLink className="mr-1 size-3" />
+                  {t("打开登录页", "Open sign-in page")}
+                </Button>
+              ) : null}
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                data-testid={`runtime-signin-cancel-${runtimeId}`}
+                onClick={() => void cancelSignIn()}
+              >
+                <X className="mr-1 size-3" />
+                {t("取消", "Cancel")}
+              </Button>
+            </div>
+          </div>
+
+          {progress?.userCode ? (
+            <div className="flex items-center gap-2">
+              <TextSans size="caption" variant="note">
+                {t("验证码：", "Code:")}
+              </TextSans>
+              <TextMono size="meta" className="rounded bg-layer-canvas px-1.5 py-0.5 font-semibold">
+                {progress.userCode}
+              </TextMono>
+            </div>
+          ) : null}
+
+          {progress?.instructions ? (
+            <TextSans size="caption" variant="note" className="block">
+              {progress.instructions}
+            </TextSans>
+          ) : null}
+
+          {progress?.promptMessage ? (
+            <div className="space-y-1.5 pt-0.5">
+              <TextSans size="caption" className="block font-medium">
+                {progress.promptMessage}
+              </TextSans>
+              <div className="flex items-center gap-1.5">
+                <Input
+                  placeholder={
+                    progress.promptPlaceholder ??
+                    t("粘贴授权码或回调链接…", "Paste authorization code or callback URL…")
+                  }
+                  value={promptInput}
+                  onChange={(e) => setPromptInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void submitPrompt();
+                    }
+                  }}
+                />
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="xs"
+                  disabled={!promptInput.trim()}
+                  onClick={() => void submitPrompt()}
+                >
+                  {t("提交", "Submit")}
+                </Button>
+              </div>
+            </div>
+          ) : null}
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function RuntimeConfigFields({
@@ -80,6 +332,10 @@ export function RuntimeConfigFields({
   }, [value.runtimeId, fetchCatalog]);
 
   const models: RuntimeModelOption[] = catalog?.models ?? [];
+  const selectedRuntime = useMemo(
+    () => runtimes.find((rt) => rt.id === value.runtimeId) ?? null,
+    [runtimes, value.runtimeId],
+  );
 
   const matchedModel = useMemo(
     () => (value.modelId ? (models.find((m) => m.id === value.modelId) ?? null) : null),
@@ -126,10 +382,13 @@ export function RuntimeConfigFields({
     };
     for (const m of models) {
       const prefix = m.providerName ? `${m.providerName} / ` : "";
-      const sub =
-        m.resolvedId && m.resolvedId !== m.displayName && m.resolvedId !== m.id
-          ? ` · ${m.resolvedId}`
-          : "";
+      const detailId =
+        m.resolvedId && m.resolvedId !== m.displayName
+          ? m.resolvedId
+          : m.id !== m.displayName
+            ? m.id
+            : "";
+      const sub = detailId ? ` · ${detailId}` : "";
       map[m.id] = `${prefix}${m.displayName}${sub}`;
     }
     map[CUSTOM_MODEL_SENTINEL] = customModelLabel;
@@ -195,7 +454,14 @@ export function RuntimeConfigFields({
 
       <Field>
         <div className="flex items-center justify-between">
-          <FieldLabel>{t("模型 (Model)", "Model")}</FieldLabel>
+          <div className="flex items-center gap-2">
+            <FieldLabel>{t("模型 (Model)", "Model")}</FieldLabel>
+            {models.length > 0 ? (
+              <TextMono size="meta" variant="note">
+                {t(`${String(models.length)} 个可用`, `${String(models.length)} available`)}
+              </TextMono>
+            ) : null}
+          </div>
           <Button
             type="button"
             variant="ghost"
@@ -279,19 +545,29 @@ export function RuntimeConfigFields({
             </Select>
 
             {customMode ? (
-              <Input
-                placeholder={t(
-                  "输入具体模型 ID（留空则使用默认模型）",
-                  "Enter model ID (leave empty for default)",
-                )}
-                value={value.modelId ?? ""}
-                onChange={(e) =>
-                  onChange({
-                    ...value,
-                    modelId: e.target.value || null,
-                  })
-                }
-              />
+              <div className="space-y-1">
+                <Input
+                  placeholder={t(
+                    "输入具体模型 ID（留空则使用默认模型）",
+                    "Enter model ID (leave empty for default)",
+                  )}
+                  value={value.modelId ?? ""}
+                  onChange={(e) =>
+                    onChange({
+                      ...value,
+                      modelId: e.target.value || null,
+                    })
+                  }
+                />
+                {value.modelId && !models.some((m) => m.id === value.modelId) ? (
+                  <TextSans size="caption" variant="note" className="block">
+                    {t(
+                      `当前输入的 "${value.modelId}" 不在已检测到的 ${String(models.length)} 个模型中，可在上方下拉列表中选择官方模型 ID。`,
+                      `"${value.modelId}" is not among the ${String(models.length)} detected models — open the dropdown above to pick a supported model ID.`,
+                    )}
+                  </TextSans>
+                ) : null}
+              </div>
             ) : null}
           </div>
         ) : (
@@ -316,7 +592,18 @@ export function RuntimeConfigFields({
                 })
               }
             />
-            {catalog?.detail ? (
+            {catalog?.status === "unauthenticated" &&
+            selectedRuntime?.available &&
+            selectedRuntime.canLogin ? (
+              <RuntimeSignInBanner
+                runtimeId={selectedRuntime.id}
+                runtimeLabel={selectedRuntime.label}
+                detail={catalog.detail}
+                onSignedIn={() => {
+                  void fetchCatalog(value.runtimeId, cwd);
+                }}
+              />
+            ) : catalog?.detail ? (
               <TextSans size="caption" variant="note">
                 {catalog.detail}
               </TextSans>
