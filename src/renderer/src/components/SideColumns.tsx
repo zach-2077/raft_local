@@ -669,6 +669,7 @@ function ArtifactColumn({ artifactId }: { artifactId: string }) {
   const agents = useWorkspaceStore((s) => s.agents);
   const setRightColumn = useWorkspaceStore((s) => s.setRightColumn);
   const openArtifact = useWorkspaceStore((s) => s.openArtifact);
+  const openAgentProfile = useWorkspaceStore((s) => s.openAgentProfile);
   const { resolvedMode } = useTheme();
   const { t } = useI18n();
 
@@ -922,7 +923,11 @@ function ArtifactColumn({ artifactId }: { artifactId: string }) {
                           })}
                         </TextMono>
                       </div>
-                      <TextSans size="small">{c.bodyMd}</TextSans>
+                      <MarkdownView
+                        content={c.bodyMd}
+                        agents={agents}
+                        onClickAgent={(id) => void openAgentProfile(id)}
+                      />
                     </CardContent>
                   </Card>
                 ))}

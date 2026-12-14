@@ -23,6 +23,7 @@ import {
 } from "../src/shared/pixel-avatar";
 import React from "react";
 import { createRoot } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
 import {
   DEFAULT_AGENT_CWD_TEMPLATE,
   resolveAgentSessionScopeKey,
@@ -33,6 +34,7 @@ import {
   type RuntimeModelCatalog,
 } from "../src/shared/models";
 import { useCreateTaskFormState } from "../src/renderer/src/components/create-task-state";
+import { MarkdownView } from "../src/renderer/src/components/MarkdownView";
 
 const execFileAsync = promisify(execFile);
 const CLI_PATH = resolve("out/cli/lraft");
@@ -2455,5 +2457,85 @@ describe("RaftLocal core storage, wake router, and CLI bridge", () => {
     });
     expect(latest.effectiveChannelId).toBe("ch_general");
     expect(latest.selectedChannel?.id).toBe("ch_general");
+  });
+
+  it("renders nested inline GFM, tables, italics, nested lists, and autolinks in MarkdownView", () => {
+    const sampleAgent: AgentProfile = {
+      id: "ag_grok",
+      handle: "grok",
+      name: "grok",
+      avatarSeed: "grok",
+      description: "",
+      runtimeId: "grok",
+      modelId: null,
+      effort: null,
+      serviceTier: null,
+      sessionIsolation: "channel",
+      cwd: DEFAULT_AGENT_CWD_TEMPLATE,
+      systemPrompt: "",
+      nativeSessionId: null,
+      status: "idle",
+      statusDetail: null,
+      archivedAt: null,
+      createdAt: 1,
+    };
+
+    const sampleMd = [
+      "##### 五级标题测试",
+      "- **链接**：https://juejin.cn/post/7662955846780157998",
+      "- **项目**：**[danielgatis/rembg](https://github.com/danielgatis/rembg)**（`birefnet-*` / u2net_cloth_seg）",
+      "  - *注意：商用可改用 MIT 的 `birefnet-*` 模型。*",
+      "",
+      "| 维度 | BG Remove Pro | BGSweep |",
+      "|---|---|---|",
+      "| **推理位置** | 客户端 WebGPU | 服务端 GPU（`/api/remove-background`） |",
+      "",
+      "1. **收录范围**：",
+      "   - 只收 `rembg` 仓库（https://github.com/danielgatis/rembg）？",
+      "   - 收掘金文章？",
+      "2. **`category` 分类名**：",
+      "   - 复用 `VibeDesign` 里的 **Cache API (`caches`)** 或 **`birefnet-*`**",
+      "",
+      "参考 [Wiki](https://en.wikipedia.org/wiki/PNG_(file_format)) 与 [Bad](javascript:alert(1)) 以及 ~~旧方案~~ @grok @me",
+    ].join("\n");
+
+    const html = renderToStaticMarkup(
+      React.createElement(MarkdownView, {
+        content: sampleMd,
+        agents: [sampleAgent],
+      }),
+    );
+
+    // 1. Bold wrapping links & inline code renders inner <a data-slot="markdown-link"> and <code>, not raw markdown
+    expect(html).toContain('href="https://github.com/danielgatis/rembg"');
+    expect(html).not.toContain("[danielgatis/rembg](https://github.com/danielgatis/rembg)");
+    expect(html).toContain("<strong><code");
+    expect(html).not.toContain("`category`");
+    expect(html).not.toContain("`caches`");
+
+    // 2. Italics render <em> even when containing inline code with `*`
+    expect(html).toContain("<em");
+    expect(html).not.toContain("*注意：");
+
+    // 3. GFM table renders <table data-slot="markdown-table"> with <th> and <td>
+    expect(html).toContain('data-slot="markdown-table"');
+    expect(html).toContain('data-slot="markdown-header-cell"');
+    expect(html).toContain('data-slot="markdown-cell"');
+    expect(html).not.toContain("|---|---|---|");
+
+    // 4. Ordered list with indented unordered sub-bullets stays a single <ol> instead of splitting
+    const olCount = (html.match(/<ol\b/g) ?? []).length;
+    expect(olCount).toBe(1);
+    expect(html).toContain("<ul");
+
+    // 5. h5 heading, bare autolinks (with CJK paren trimming), balanced parens in link href, intraword underscores, strikethrough, @mentions, and XSS protocol guard
+    expect(html).toContain("<h5");
+    expect(html).toContain('href="https://juejin.cn/post/7662955846780157998"');
+    expect(html).toContain('href="https://en.wikipedia.org/wiki/PNG_(file_format)"');
+    expect(html).toContain("u2net_cloth_seg");
+    expect(html).toContain("<del");
+    expect(html).toContain("@grok");
+    expect(html).toContain("@me");
+    expect(html).not.toContain('href="javascript:');
   });
 });
