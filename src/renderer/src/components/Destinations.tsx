@@ -41,10 +41,15 @@ import {
   Spinner,
   Status,
   TaskBoardColumn,
+  TaskBoardColumnBadge,
+  TaskBoardColumnChevron,
   TaskBoardColumnCount,
+  TaskBoardColumnEmpty,
+  TaskBoardColumnEmptyIdle,
   TaskBoardColumnHeading,
   TaskBoardColumnItems,
   TaskBoardColumnPanel,
+  TaskBoardColumnTrigger,
   TaskBoardRoot,
   TaskCard,
   TaskCardBody,
@@ -53,7 +58,13 @@ import {
   TaskCardNumber,
   TaskCardRow,
   TaskCardStatus,
+  TaskCardSubtitle,
   TaskCardTitle,
+  TaskDndProvider,
+  TaskDragOverlay,
+  TaskDraggable,
+  TaskDropPlaceholder,
+  TaskDropZone,
   TasksPanelRoot,
   TasksPanelToolbar,
   TasksPanelToolbarGroup,
@@ -307,6 +318,18 @@ function formatTaskStatusLabel(
   }
 }
 
+function stripMarkdownPreview(raw: string): string {
+  return raw
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/!\[([^\]]*)\]\([^)]+\)/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/(^|\s)[#>*+-]+\s+/gm, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export function TasksDestination() {
   const tasks = useWorkspaceStore((s) => s.tasks);
   const agents = useWorkspaceStore((s) => s.agents);
@@ -317,13 +340,18 @@ export function TasksDestination() {
 
   const [scope, setScope] = useState<"all" | "mine">("all");
   const [view, setView] = useState<"list" | "board">("board");
+  const [collapsedColumns, setCollapsedColumns] = useState<
+    Partial<Record<TaskStatus, boolean>>
+  >({});
+  const [draggingTaskId, setDraggingTaskId] = useState<string | null>(null);
 
   const boardColumns: Array<{ id: TaskStatus; label: string }> = [
+    { id: "backlog", label: t("待规划", "Backlog") },
     { id: "todo", label: t("待办", "Todo") },
     { id: "in_progress", label: t("进行中", "In progress") },
     { id: "in_review", label: t("审核中", "In review") },
     { id: "done", label: t("已完成", "Done") },
-    { id: "backlog", label: t("待规划", "Backlog") },
+    { id: "closed", label: t("已关闭", "Closed") },
   ];
 
   const filtered = tasks.filter(
@@ -333,9 +361,67 @@ export function TasksDestination() {
       item.creatorId === "me",
   );
 
+  const draggingTask = draggingTaskId
+    ? (filtered.find((item) => item.id === draggingTaskId) ?? null)
+    : null;
+
   const openTaskInContext = async (taskId: string, channelId: string) => {
     await selectChannel(channelId);
     await openTaskDetail(taskId);
+  };
+
+  const renderAssigneeBadges = (assigneeIds: string[]) =>
+    assigneeIds.map((aid) => {
+      if (aid === "me") {
+        return (
+          <Badge key={aid} variant="you" appearance="soft">
+            {t("你", "You")}
+          </Badge>
+        );
+      }
+      const ag = agents.find((a) => a.id === aid);
+      return ag ? (
+        <Badge key={aid} variant="information" appearance="soft">
+          @{ag.handle}
+        </Badge>
+      ) : null;
+    });
+
+  const renderBoardTaskCard = (item: (typeof filtered)[number], isOverlay = false) => {
+    const cleanDesc = item.description ? stripMarkdownPreview(item.description) : "";
+    const showSubtitle =
+      Boolean(cleanDesc) && cleanDesc.toLowerCase() !== item.title.trim().toLowerCase();
+
+    return (
+      <TaskCard
+        data-testid={`board-task-card-${item.id}`}
+        className={isOverlay ? "" : "cursor-pointer"}
+        onClick={
+          isOverlay
+            ? undefined
+            : () => {
+                void openTaskInContext(item.id, item.channelId);
+              }
+        }
+      >
+        <TaskCardRow>
+          <TaskCardStatus status={toRaftUiTaskStatus(item.status)} />
+          <TaskCardBody>
+            <TaskCardMeta>
+              <TaskCardChannel>#{item.channelSlug}</TaskCardChannel>
+              <TaskCardNumber>#{item.number}</TaskCardNumber>
+            </TaskCardMeta>
+            <TaskCardTitle>{item.title}</TaskCardTitle>
+            {showSubtitle ? <TaskCardSubtitle>{cleanDesc}</TaskCardSubtitle> : null}
+            {item.assigneeIds.length > 0 ? (
+              <div className="mt-2 flex flex-wrap items-center gap-1">
+                {renderAssigneeBadges(item.assigneeIds)}
+              </div>
+            ) : null}
+          </TaskCardBody>
+        </TaskCardRow>
+      </TaskCard>
+    );
   };
 
   return (
@@ -417,60 +503,93 @@ export function TasksDestination() {
             </EmptyStateContent>
           </EmptyState>
         ) : view === "board" ? (
-          <TaskBoardRoot className="grid min-w-[960px] grid-cols-5 gap-3">
-            {boardColumns.map((col) => {
-              const colTasks = filtered.filter((item) => item.status === col.id);
-              return (
-                <TaskBoardColumn key={col.id}>
-                  <TaskBoardColumnHeading className="mb-2 flex items-center justify-between px-1">
-                    <TextMono size="meta">{col.label}</TextMono>
-                    <TaskBoardColumnCount>{colTasks.length}</TaskBoardColumnCount>
-                  </TaskBoardColumnHeading>
-                  <TaskBoardColumnPanel>
-                    <TaskBoardColumnItems className="space-y-2">
-                      {colTasks.map((item) => {
-                        return (
-                          <TaskCard
-                            key={item.id}
-                            className="cursor-pointer"
-                            onClick={() => void openTaskInContext(item.id, item.channelId)}
-                          >
-                            <TaskCardRow>
-                              <TaskCardStatus status={toRaftUiTaskStatus(item.status)} />
-                              <TaskCardBody>
-                                <TaskCardTitle>{item.title}</TaskCardTitle>
-                                <TaskCardMeta className="flex flex-wrap items-center gap-1.5">
-                                  <TaskCardChannel>#{item.channelSlug}</TaskCardChannel>
-                                  <TaskCardNumber>#{item.number}</TaskCardNumber>
-                                  {item.assigneeIds.map((aid) => {
-                                    if (aid === "me") {
-                                      return (
-                                        <Badge key={aid} variant="you" appearance="soft">
-                                          {t("你", "You")}
-                                        </Badge>
-                                      );
-                                    }
-                                    const ag = agents.find((a) => a.id === aid);
-                                    return ag ? (
-                                      <Badge key={aid} variant="information" appearance="soft">
-                                        @{ag.handle}
-                                      </Badge>
-                                    ) : null;
-                                  })}
-                                </TaskCardMeta>
-                              </TaskCardBody>
-                            </TaskCardRow>
-                          </TaskCard>
-                        );
-                      })}
-                    </TaskBoardColumnItems>
-                  </TaskBoardColumnPanel>
-                </TaskBoardColumn>
-              );
-            })}
-          </TaskBoardRoot>
+          <TaskDndProvider
+            isDropAllowed={(activeId, _overId, overData) => {
+              const targetStatus = overData?.["status"] as TaskStatus | undefined;
+              if (!targetStatus) return false;
+              const activeTask = filtered.find((item) => item.id === String(activeId));
+              return Boolean(activeTask && activeTask.status !== targetStatus);
+            }}
+            onDragStart={(ev) => setDraggingTaskId(String(ev.active.id))}
+            onDragEnd={() => setDraggingTaskId(null)}
+            onDragCancel={() => setDraggingTaskId(null)}
+            onMove={async ({ activeId, overData }) => {
+              const nextStatus = overData?.["status"] as TaskStatus | undefined;
+              if (!nextStatus) return;
+              await window.raftLocal.updateTask({
+                taskId: String(activeId),
+                status: nextStatus,
+              });
+            }}
+          >
+            <TaskBoardRoot className="w-full gap-3">
+              {boardColumns.map((col) => {
+                const colTasks = filtered.filter((item) => item.status === col.id);
+                const isCollapsed = Boolean(collapsedColumns[col.id]);
+                const dropZoneId = `col:${col.id}`;
+
+                return (
+                  <TaskBoardColumn
+                    key={col.id}
+                    open={!isCollapsed}
+                    onOpenChange={(nextOpen) =>
+                      setCollapsedColumns((prev) => ({
+                        ...prev,
+                        [col.id]: !nextOpen,
+                      }))
+                    }
+                    data-testid={`task-board-column-${col.id}`}
+                    data-drop-collapsed={isCollapsed ? "true" : undefined}
+                    className="w-[248px] rounded-lg border border-line-seam bg-fill-subtle p-2.5"
+                    render={<TaskDropZone id={dropZoneId} data={{ status: col.id }} />}
+                  >
+                    <TaskBoardColumnTrigger className="px-1">
+                      <TaskBoardColumnHeading>
+                        <TaskBoardColumnBadge status={toRaftUiTaskStatus(col.id)}>
+                          {col.label}
+                        </TaskBoardColumnBadge>
+                        <TaskBoardColumnCount>{colTasks.length}</TaskBoardColumnCount>
+                      </TaskBoardColumnHeading>
+                      <TaskBoardColumnChevron />
+                    </TaskBoardColumnTrigger>
+
+                    <TaskBoardColumnPanel>
+                      {colTasks.length === 0 ? (
+                        <>
+                          <TaskBoardColumnEmpty className="bg-layer-canvas/50">
+                            <TaskBoardColumnEmptyIdle>
+                              {t("暂无任务", "No tasks")}
+                            </TaskBoardColumnEmptyIdle>
+                          </TaskBoardColumnEmpty>
+                          <TaskDropPlaceholder id={dropZoneId} />
+                        </>
+                      ) : (
+                        <TaskBoardColumnItems>
+                          {colTasks.map((item) => (
+                            <TaskDraggable key={item.id} id={item.id}>
+                              {renderBoardTaskCard(item, false)}
+                            </TaskDraggable>
+                          ))}
+                          <TaskDropPlaceholder id={dropZoneId} />
+                        </TaskBoardColumnItems>
+                      )}
+                    </TaskBoardColumnPanel>
+                  </TaskBoardColumn>
+                );
+              })}
+            </TaskBoardRoot>
+
+            <TaskDragOverlay>
+              {draggingTask ? renderBoardTaskCard(draggingTask, true) : null}
+            </TaskDragOverlay>
+          </TaskDndProvider>
         ) : (
           filtered.map((item) => {
+            const cleanDesc = item.description ? stripMarkdownPreview(item.description) : "";
+            const showSubtitle =
+              Boolean(cleanDesc) &&
+              cleanDesc.toLowerCase() !== item.title.trim().toLowerCase();
+
             return (
               <TaskCard
                 key={item.id}
@@ -480,29 +599,16 @@ export function TasksDestination() {
                 <TaskCardRow>
                   <TaskCardStatus status={toRaftUiTaskStatus(item.status)} />
                   <TaskCardBody>
-                    <TaskCardTitle>{item.title}</TaskCardTitle>
                     <TaskCardMeta className="flex flex-wrap items-center gap-2">
                       <TaskCardChannel>#{item.channelSlug}</TaskCardChannel>
                       <TaskCardNumber>#{item.number}</TaskCardNumber>
                       <Badge variant="default" appearance="outline">
                         {formatTaskStatusLabel(item.status, t)}
                       </Badge>
-                      {item.assigneeIds.map((aid) => {
-                        if (aid === "me") {
-                          return (
-                            <Badge key={aid} variant="you" appearance="soft">
-                              {t("你", "You")}
-                            </Badge>
-                          );
-                        }
-                        const ag = agents.find((a) => a.id === aid);
-                        return ag ? (
-                          <Badge key={aid} variant="information" appearance="soft">
-                            @{ag.handle}
-                          </Badge>
-                        ) : null;
-                      })}
+                      {renderAssigneeBadges(item.assigneeIds)}
                     </TaskCardMeta>
+                    <TaskCardTitle>{item.title}</TaskCardTitle>
+                    {showSubtitle ? <TaskCardSubtitle>{cleanDesc}</TaskCardSubtitle> : null}
                   </TaskCardBody>
                 </TaskCardRow>
               </TaskCard>

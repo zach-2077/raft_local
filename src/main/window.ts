@@ -96,6 +96,8 @@ export function createMainWindow(store?: WorkspaceStore): BrowserWindow {
               let threadSingleScroller = false;
               let taskThreadUnifiedOk = false;
               let createTaskChannelSelectOk = false;
+              let kanbanBoardVisibleOk = false;
+              let markdownGfmOk = false;
               let composerToolbarFits = false;
               let profilePanelWidth = 0;
               let newChannelInitialAgents = -1;
@@ -144,12 +146,24 @@ export function createMainWindow(store?: WorkspaceStore): BrowserWindow {
                 await sleep(80);
                 mentionAutofilled = input.value;
 
-                // Send a message without @mention (so no live CLI turn spawns) and test Reply in Thread!
+                // Send a message without @mention (so no live CLI turn spawns) and test Reply in Thread + GFM Markdown rendering!
                 await window.raftLocal.sendMessage({
                   channelId: "ch_general",
-                  bodyMd: "Checking thread panel and profile panel @me",
+                  bodyMd: [
+                    "Checking thread panel and profile panel @me",
+                    "- **[Rembg](https://github.com/danielgatis/rembg)** *italic note*",
+                    "",
+                    "| Col A | Col B |",
+                    "|---|---|",
+                    "| **1** | " + String.fromCharCode(96) + "2" + String.fromCharCode(96) + " |",
+                  ].join("\\n"),
                 });
                 await sleep(120);
+                markdownGfmOk = Boolean(
+                  document.querySelector('[data-slot="markdown-table"]') &&
+                    document.querySelector('strong a[data-slot="markdown-link"]') &&
+                    document.querySelector("em"),
+                );
 
                 const msgHdr = document.querySelector('[data-slot="message-item-header"]');
                 if (msgHdr) {
@@ -258,6 +272,32 @@ export function createMainWindow(store?: WorkspaceStore): BrowserWindow {
                       createTaskChannelSelectOk =
                         pillPressed && Boolean(pickedTask && pickedTask.channelId === room.id);
                       if (pickedTask) {
+                        tasksRail.click();
+                        await sleep(120);
+                        const boardCols = document.querySelectorAll('[data-slot="task-board-column"]');
+                        const todoCol = document.querySelector('[data-testid="task-board-column-todo"]');
+                        const cardEl = todoCol?.querySelector(
+                          '[data-testid="board-task-card-' + pickedTask.id + '"]',
+                        );
+                        const cardRect = cardEl ? cardEl.getBoundingClientRect() : null;
+                        await window.raftLocal.updateTask({
+                          taskId: pickedTask.id,
+                          status: "closed",
+                        });
+                        await sleep(100);
+                        const closedCol = document.querySelector('[data-testid="task-board-column-closed"]');
+                        const closedCardEl = closedCol?.querySelector(
+                          '[data-testid="board-task-card-' + pickedTask.id + '"]',
+                        );
+                        const closedRect = closedCardEl ? closedCardEl.getBoundingClientRect() : null;
+                        kanbanBoardVisibleOk = Boolean(
+                          boardCols.length === 6 &&
+                            cardRect &&
+                            cardRect.width >= 180 &&
+                            cardRect.height >= 44 &&
+                            closedRect &&
+                            closedRect.height >= 44,
+                        );
                         await window.raftLocal.deleteTask(pickedTask.id);
                       }
                     }
@@ -411,6 +451,8 @@ export function createMainWindow(store?: WorkspaceStore): BrowserWindow {
                   threadSingleScroller &&
                   taskThreadUnifiedOk &&
                   createTaskChannelSelectOk &&
+                  kanbanBoardVisibleOk &&
+                  markdownGfmOk &&
                   composerToolbarFits &&
                   threadPanelWidth > 250 &&
                   profilePanelWidth > 250 &&
@@ -436,6 +478,8 @@ export function createMainWindow(store?: WorkspaceStore): BrowserWindow {
                 threadSingleScroller,
                 taskThreadUnifiedOk,
                 createTaskChannelSelectOk,
+                kanbanBoardVisibleOk,
+                markdownGfmOk,
                 composerToolbarFits,
                 threadPanelWidth,
                 profilePanelWidth,
