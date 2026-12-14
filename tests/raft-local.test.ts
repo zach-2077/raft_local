@@ -35,6 +35,11 @@ import {
 } from "../src/shared/models";
 import { useCreateTaskFormState } from "../src/renderer/src/components/create-task-state";
 import { MarkdownView } from "../src/renderer/src/components/MarkdownView";
+import {
+  filterTasksByAssignee,
+  resolveTaskAssigneeFilter,
+  summarizeTaskAssigneeCounts,
+} from "../src/shared/task-filters";
 
 const execFileAsync = promisify(execFile);
 const CLI_PATH = resolve("out/cli/lraft");
@@ -2537,5 +2542,53 @@ describe("RaftLocal core storage, wake router, and CLI bridge", () => {
     expect(html).toContain("@grok");
     expect(html).toContain("@me");
     expect(html).not.toContain('href="javascript:');
+  });
+
+  it("filters tasks strictly by assignee (All, Mine, Unassigned, and individual Agents) rather than creatorId", () => {
+    const agentIds = ["ag_dev", "ag_rev", "ag_grok"];
+    const sampleTasks = [
+      // Created by 'me' but assigned exclusively to @main_developer — must NOT match 'me'
+      { id: "t1", creatorId: "me", assigneeId: "ag_dev", assigneeIds: ["ag_dev"] },
+      // Created by 'me' and co-assigned to 'me' + @main_reviewer — matches both 'me' and 'ag_rev'
+      { id: "t2", creatorId: "me", assigneeId: "me", assigneeIds: ["me", "ag_rev"] },
+      // Created by 'me' and unassigned
+      { id: "t3", creatorId: "me", assigneeId: null, assigneeIds: [] },
+      // Legacy assigneeId-only record
+      { id: "t4", creatorId: "me", assigneeId: "ag_dev", assigneeIds: [] },
+    ];
+
+    const counts = summarizeTaskAssigneeCounts(sampleTasks, agentIds);
+    expect(counts.all).toBe(4);
+    expect(counts.me).toBe(1);
+    expect(counts.unassigned).toBe(1);
+    expect(counts.byAgentId.get("ag_dev")).toBe(2);
+    expect(counts.byAgentId.get("ag_rev")).toBe(1);
+    expect(counts.byAgentId.get("ag_grok")).toBe(0);
+
+    expect(filterTasksByAssignee(sampleTasks, "all", agentIds).map((t) => t.id)).toEqual([
+      "t1",
+      "t2",
+      "t3",
+      "t4",
+    ]);
+    expect(filterTasksByAssignee(sampleTasks, "me", agentIds).map((t) => t.id)).toEqual([
+      "t2",
+    ]);
+    expect(
+      filterTasksByAssignee(sampleTasks, "unassigned", agentIds).map((t) => t.id),
+    ).toEqual(["t3"]);
+    expect(filterTasksByAssignee(sampleTasks, "ag_dev", agentIds).map((t) => t.id)).toEqual([
+      "t1",
+      "t4",
+    ]);
+    expect(filterTasksByAssignee(sampleTasks, "ag_grok", agentIds).map((t) => t.id)).toEqual(
+      [],
+    );
+
+    // Deleted or unknown agent filter falls back cleanly to 'all'
+    expect(resolveTaskAssigneeFilter("ag_deleted", agentIds)).toBe("all");
+    expect(
+      filterTasksByAssignee(sampleTasks, "ag_deleted", agentIds).map((t) => t.id),
+    ).toEqual(["t1", "t2", "t3", "t4"]);
   });
 });

@@ -36,6 +36,7 @@ import {
   PanelScrollViewport,
   PanelTitle,
   SegmentedControl,
+  SegmentedControlCount,
   SegmentedControlItem,
   SegmentedControlLabel,
   Spinner,
@@ -106,6 +107,12 @@ import type {
   UiLanguage,
 } from "@shared/models";
 import { createPixelAvatarCandidates } from "@shared/pixel-avatar";
+import {
+  filterTasksByAssignee,
+  resolveTaskAssigneeFilter,
+  summarizeTaskAssigneeCounts,
+  type TaskAssigneeFilter,
+} from "@shared/task-filters";
 import { ActorAvatar } from "./ActorAvatar";
 import { useRuntimeSignIn } from "./RuntimeConfigFields";
 import { useI18n } from "../i18n";
@@ -338,7 +345,7 @@ export function TasksDestination() {
   const setCreateTaskOpen = useWorkspaceStore((s) => s.setCreateTaskOpen);
   const { t } = useI18n();
 
-  const [scope, setScope] = useState<"all" | "mine">("all");
+  const [assigneeFilter, setAssigneeFilter] = useState<TaskAssigneeFilter>("all");
   const [view, setView] = useState<"list" | "board">("board");
   const [collapsedColumns, setCollapsedColumns] = useState<
     Partial<Record<TaskStatus, boolean>>
@@ -354,12 +361,10 @@ export function TasksDestination() {
     { id: "closed", label: t("已关闭", "Closed") },
   ];
 
-  const filtered = tasks.filter(
-    (item) =>
-      scope === "all" ||
-      item.assigneeIds.includes("me") ||
-      item.creatorId === "me",
-  );
+  const agentIds = agents.map((a) => a.id);
+  const effectiveFilter = resolveTaskAssigneeFilter(assigneeFilter, agentIds);
+  const counts = summarizeTaskAssigneeCounts(tasks, agentIds);
+  const filtered = filterTasksByAssignee(tasks, effectiveFilter, agentIds);
 
   const draggingTask = draggingTaskId
     ? (filtered.find((item) => item.id === draggingTaskId) ?? null)
@@ -449,24 +454,43 @@ export function TasksDestination() {
         </PanelActions>
       </PanelHeader>
 
-      <TasksPanelToolbar className="flex items-center justify-between border-b border-line-seam px-4 py-2">
-        <TasksPanelToolbarGroup>
+      <TasksPanelToolbar className="flex items-center justify-between gap-3 border-b border-line-seam px-4 py-2">
+        <TasksPanelToolbarGroup className="min-w-0 flex-1">
           <SegmentedControl
-            value={scope}
-            onValueChange={(v) => setScope(v as "all" | "mine")}
+            value={effectiveFilter}
+            onValueChange={(v) => {
+              if (v) setAssigneeFilter(v);
+            }}
           >
-            <SegmentedControlItem value="all">
-              <SegmentedControlLabel>
-                {t(`全部 (${String(tasks.length)})`, `All (${String(tasks.length)})`)}
-              </SegmentedControlLabel>
+            <SegmentedControlItem value="all" data-testid="task-filter-all">
+              <SegmentedControlLabel>{t("全部", "All")}</SegmentedControlLabel>
+              <SegmentedControlCount>{counts.all}</SegmentedControlCount>
             </SegmentedControlItem>
-            <SegmentedControlItem value="mine">
-              <SegmentedControlLabel>{t("与我相关", "Mine")}</SegmentedControlLabel>
+            <SegmentedControlItem value="me" data-testid="task-filter-me">
+              <SegmentedControlLabel>{t("我的", "Mine")}</SegmentedControlLabel>
+              <SegmentedControlCount>{counts.me}</SegmentedControlCount>
             </SegmentedControlItem>
+            <SegmentedControlItem value="unassigned" data-testid="task-filter-unassigned">
+              <SegmentedControlLabel>{t("未指派", "Unassigned")}</SegmentedControlLabel>
+              <SegmentedControlCount>{counts.unassigned}</SegmentedControlCount>
+            </SegmentedControlItem>
+            {agents.map((ag) => (
+              <SegmentedControlItem
+                key={ag.id}
+                value={ag.id}
+                data-testid={`task-filter-agent-${ag.handle}`}
+              >
+                <ActorAvatar actorId={ag.id} agents={agents} size="2xs" />
+                <SegmentedControlLabel>@{ag.handle}</SegmentedControlLabel>
+                <SegmentedControlCount>
+                  {counts.byAgentId.get(ag.id) ?? 0}
+                </SegmentedControlCount>
+              </SegmentedControlItem>
+            ))}
           </SegmentedControl>
         </TasksPanelToolbarGroup>
 
-        <TasksPanelToolbarGroup>
+        <TasksPanelToolbarGroup className="shrink-0">
           <SegmentedControl
             value={view}
             onValueChange={(v) => setView(v as "list" | "board")}
@@ -494,10 +518,28 @@ export function TasksDestination() {
               <EmptyStateIcon>
                 <ListTodo className="size-6" />
               </EmptyStateIcon>
-              <EmptyStateTitle>{t("暂无任务", "No tasks yet")}</EmptyStateTitle>
+              <EmptyStateTitle>
+                {tasks.length === 0
+                  ? t("暂无任务", "No tasks yet")
+                  : t("当前筛选条件下没有任务", "No tasks match this filter")}
+              </EmptyStateTitle>
               <EmptyStateActions>
+                {tasks.length > 0 && effectiveFilter !== "all" ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setAssigneeFilter("all")}
+                  >
+                    {t(
+                      `显示全部 (${String(counts.all)})`,
+                      `Show all (${String(counts.all)})`,
+                    )}
+                  </Button>
+                ) : null}
                 <Button variant="primary" size="sm" onClick={() => setCreateTaskOpen(true)}>
-                  {t("新建第一个任务", "Create first task")}
+                  {tasks.length === 0
+                    ? t("新建第一个任务", "Create first task")
+                    : t("新建任务", "New task")}
                 </Button>
               </EmptyStateActions>
             </EmptyStateContent>

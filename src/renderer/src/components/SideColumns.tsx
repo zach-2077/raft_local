@@ -12,6 +12,7 @@ import {
   DescriptionList,
   DescriptionTerm,
   EmptyState,
+  EmptyStateActions,
   EmptyStateContent,
   EmptyStateIcon,
   EmptyStateTitle,
@@ -32,6 +33,7 @@ import {
   ProfilePanelHeaderContent,
   ProfilePanelSection,
   SegmentedControl,
+  SegmentedControlCount,
   SegmentedControlItem,
   SegmentedControlLabel,
   Status,
@@ -94,6 +96,12 @@ import type {
   ChatMessage,
   TaskStatus,
 } from "@shared/models";
+import {
+  filterTasksByAssignee,
+  resolveTaskAssigneeFilter,
+  summarizeTaskAssigneeCounts,
+  type TaskAssigneeFilter,
+} from "@shared/task-filters";
 import { createPixelAvatarCandidates } from "@shared/pixel-avatar";
 import { ActorAvatar } from "./ActorAvatar";
 import { ChatComposer } from "./ChatComposer";
@@ -530,12 +538,21 @@ function ChannelTasksColumn() {
   const setCreateTaskOpen = useWorkspaceStore((s) => s.setCreateTaskOpen);
   const { t } = useI18n();
 
-  const [tab, setTab] = useState<"all" | "mine">("all");
+  const [tab, setTab] = useState<TaskAssigneeFilter>("all");
   const channel = channels.find((c) => c.id === activeChannelId);
-  const channelTasks = tasks.filter(
-    (item) =>
-      item.channelId === activeChannelId &&
-      (tab === "all" || item.assigneeIds.includes("me") || item.creatorId === "me"),
+  const allChannelTasks = tasks.filter((item) => item.channelId === activeChannelId);
+  const channelAgents = agents.filter(
+    (a) =>
+      Boolean(channel?.memberIds.includes(a.id)) ||
+      allChannelTasks.some((item) => item.assigneeIds.includes(a.id)),
+  );
+  const channelAgentIds = channelAgents.map((a) => a.id);
+  const effectiveTab = resolveTaskAssigneeFilter(tab, channelAgentIds);
+  const counts = summarizeTaskAssigneeCounts(allChannelTasks, channelAgentIds);
+  const channelTasks = filterTasksByAssignee(
+    allChannelTasks,
+    effectiveTab,
+    channelAgentIds,
   );
 
   return (
@@ -568,17 +585,32 @@ function ChannelTasksColumn() {
 
       <div className="border-b border-line-seam px-3 py-2">
         <SegmentedControl
-          value={tab}
-          onValueChange={(v) => setTab(v as "all" | "mine")}
+          value={effectiveTab}
+          onValueChange={(v) => {
+            if (v) setTab(v);
+          }}
         >
           <SegmentedControlItem value="all">
-            <SegmentedControlLabel>
-              {t(`全部 (${String(channelTasks.length)})`, `All (${String(channelTasks.length)})`)}
-            </SegmentedControlLabel>
+            <SegmentedControlLabel>{t("全部", "All")}</SegmentedControlLabel>
+            <SegmentedControlCount>{counts.all}</SegmentedControlCount>
           </SegmentedControlItem>
-          <SegmentedControlItem value="mine">
-            <SegmentedControlLabel>{t("与我相关", "For me")}</SegmentedControlLabel>
+          <SegmentedControlItem value="me">
+            <SegmentedControlLabel>{t("我的", "Mine")}</SegmentedControlLabel>
+            <SegmentedControlCount>{counts.me}</SegmentedControlCount>
           </SegmentedControlItem>
+          <SegmentedControlItem value="unassigned">
+            <SegmentedControlLabel>{t("未指派", "Unassigned")}</SegmentedControlLabel>
+            <SegmentedControlCount>{counts.unassigned}</SegmentedControlCount>
+          </SegmentedControlItem>
+          {channelAgents.map((ag) => (
+            <SegmentedControlItem key={ag.id} value={ag.id}>
+              <ActorAvatar actorId={ag.id} agents={agents} size="2xs" />
+              <SegmentedControlLabel>@{ag.handle}</SegmentedControlLabel>
+              <SegmentedControlCount>
+                {counts.byAgentId.get(ag.id) ?? 0}
+              </SegmentedControlCount>
+            </SegmentedControlItem>
+          ))}
         </SegmentedControl>
       </div>
 
@@ -591,8 +623,17 @@ function ChannelTasksColumn() {
                   <ListTodo className="size-5" />
                 </EmptyStateIcon>
                 <EmptyStateTitle>
-                  {t("当前频道还没有任务", "No tasks in this channel yet")}
+                  {allChannelTasks.length === 0
+                    ? t("当前频道还没有任务", "No tasks in this channel yet")
+                    : t("当前筛选条件下没有任务", "No tasks match this filter")}
                 </EmptyStateTitle>
+                {allChannelTasks.length > 0 && effectiveTab !== "all" ? (
+                  <EmptyStateActions>
+                    <Button variant="outline" size="xs" onClick={() => setTab("all")}>
+                      {t("显示全部", "Show all")}
+                    </Button>
+                  </EmptyStateActions>
+                ) : null}
               </EmptyStateContent>
             </EmptyState>
           ) : (

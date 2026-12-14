@@ -290,13 +290,57 @@ export function createMainWindow(store?: WorkspaceStore): BrowserWindow {
                           '[data-testid="board-task-card-' + pickedTask.id + '"]',
                         );
                         const closedRect = closedCardEl ? closedCardEl.getBoundingClientRect() : null;
+                        // Also test All / Mine / Unassigned / @testbot assignee filtering on the Kanban board (without waking a live CLI turn)
+                        const filterMeBtn = document.querySelector('[data-testid="task-filter-me"]');
+                        filterMeBtn?.click();
+                        await sleep(80);
+                        const cardsUnderMineWhenUnassigned =
+                          document.querySelectorAll('[data-slot="task-card"]').length;
+
+                        const filterUnassignedBtn = document.querySelector(
+                          '[data-testid="task-filter-unassigned"]',
+                        );
+                        filterUnassignedBtn?.click();
+                        await sleep(80);
+                        const visibleUnderUnassigned = Boolean(
+                          document.querySelector('[data-testid="board-task-card-' + pickedTask.id + '"]'),
+                        );
+
+                        const filterBotBtn = document.querySelector(
+                          '[data-testid="task-filter-agent-testbot"]',
+                        );
+                        filterBotBtn?.click();
+                        await sleep(80);
+                        const cardsUnderBot =
+                          document.querySelectorAll('[data-slot="task-card"]').length;
+
+                        await window.raftLocal.updateTask({
+                          taskId: pickedTask.id,
+                          assigneeIds: ["me"],
+                        });
+                        await sleep(80);
+                        filterMeBtn?.click();
+                        await sleep(80);
+                        const visibleUnderMineAfterAssign = Boolean(
+                          document.querySelector('[data-testid="board-task-card-' + pickedTask.id + '"]'),
+                        );
+
+                        const filterAllBtn = document.querySelector('[data-testid="task-filter-all"]');
+                        filterAllBtn?.click();
+                        await sleep(80);
+
                         kanbanBoardVisibleOk = Boolean(
                           boardCols.length === 6 &&
                             cardRect &&
                             cardRect.width >= 180 &&
                             cardRect.height >= 44 &&
                             closedRect &&
-                            closedRect.height >= 44,
+                            closedRect.height >= 44 &&
+                            cardsUnderMineWhenUnassigned === 0 &&
+                            visibleUnderUnassigned &&
+                            Boolean(filterBotBtn) &&
+                            cardsUnderBot === 0 &&
+                            visibleUnderMineAfterAssign,
                         );
                         await window.raftLocal.deleteTask(pickedTask.id);
                       }
