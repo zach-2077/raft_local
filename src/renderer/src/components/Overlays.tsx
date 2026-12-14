@@ -38,6 +38,7 @@ import {
 import { createPixelAvatarCandidates } from "@shared/pixel-avatar";
 import { RuntimeConfigFields, type RuntimeConfigValue } from "./RuntimeConfigFields";
 import { ActorAvatar } from "./ActorAvatar";
+import { useCreateTaskFormState } from "./create-task-state";
 import { useI18n } from "../i18n";
 import { useWorkspaceStore } from "../store/workspace";
 
@@ -1304,48 +1305,30 @@ export function CreateTaskDialog() {
   const openTaskDetail = useWorkspaceStore((s) => s.openTaskDetail);
   const { t } = useI18n();
 
-  const publicChannels = channels.filter((c) => c.kind === "channel");
-  const [channelId, setChannelId] = useState(
-    activeChannelId ?? publicChannels[0]?.id ?? "ch_general",
-  );
-  const [title, setTitle] = useState("");
-  const [description, setDescription] = useState("");
-  const [assigneeIds, setAssigneeIds] = useState<string[]>([]);
-
-  useEffect(() => {
-    if (open && activeChannelId) {
-      const activeIsPublic = publicChannels.some((c) => c.id === activeChannelId);
-      if (activeIsPublic) {
-        setChannelId(activeChannelId);
-      }
-    }
-  }, [open, activeChannelId, publicChannels]);
-
-  const selectedChannel =
-    publicChannels.find((c) => c.id === channelId) ?? publicChannels[0] ?? null;
-  const channelAgents = agents.filter((a) =>
-    Boolean(selectedChannel?.memberIds.includes(a.id)),
-  );
-
-  useEffect(() => {
-    setAssigneeIds((prev) => {
-      const filtered = prev.filter(
-        (id) => id === "me" || channelAgents.some((a) => a.id === id),
-      );
-      return filtered.length === prev.length ? prev : filtered;
-    });
-  }, [channelAgents]);
-
-  const toggleCreateAssignee = (actorId: string) => {
-    setAssigneeIds((prev) =>
-      prev.includes(actorId) ? prev.filter((id) => id !== actorId) : [...prev, actorId],
-    );
-  };
+  const {
+    publicChannels,
+    effectiveChannelId,
+    setChannelId,
+    selectedChannel,
+    channelAgents,
+    title,
+    setTitle,
+    description,
+    setDescription,
+    assigneeIds,
+    setAssigneeIds,
+    toggleCreateAssignee,
+  } = useCreateTaskFormState({
+    open,
+    activeChannelId,
+    channels,
+    agents,
+  });
 
   const handleSubmit = async () => {
-    if (!title.trim()) return;
+    if (!title.trim() || !selectedChannel) return;
     const task = await window.raftLocal.createTask({
-      channelId,
+      channelId: effectiveChannelId,
       title,
       description,
       assigneeIds,
@@ -1380,7 +1363,9 @@ export function CreateTaskDialog() {
                     key={ch.id}
                     type="button"
                     size="xs"
-                    variant={channelId === ch.id ? "accent" : "outline"}
+                    data-testid={`create-task-channel-${ch.slug}`}
+                    aria-pressed={effectiveChannelId === ch.id}
+                    variant={effectiveChannelId === ch.id ? "accent" : "outline"}
                     onClick={() => setChannelId(ch.id)}
                   >
                     #{ch.slug}
@@ -1455,7 +1440,7 @@ export function CreateTaskDialog() {
               type="submit"
               variant="primary"
               size="md"
-              disabled={!title.trim()}
+              disabled={!title.trim() || !selectedChannel}
             >
               {t("创建任务", "Create task")}
             </DialogCommit>

@@ -95,6 +95,7 @@ export function createMainWindow(store?: WorkspaceStore): BrowserWindow {
               let threadPanelWidth = 0;
               let threadSingleScroller = false;
               let taskThreadUnifiedOk = false;
+              let createTaskChannelSelectOk = false;
               let composerToolbarFits = false;
               let profilePanelWidth = 0;
               let newChannelInitialAgents = -1;
@@ -218,6 +219,53 @@ export function createMainWindow(store?: WorkspaceStore): BrowserWindow {
                   }
                 }
                 await window.raftLocal.deleteTask(smokeTask.id);
+
+                // Verify CreateTaskDialog allows selecting a non-active channel (#fresh-room while active is #general)
+                const tasksRail = document.querySelector('[data-testid="rail-tasks"]');
+                if (tasksRail) {
+                  tasksRail.click();
+                  await sleep(100);
+                  const openTaskDialogBtn = Array.from(document.querySelectorAll("button")).find(
+                    (b) =>
+                      b.textContent?.includes("新建") ||
+                      b.textContent?.includes("Create first task") ||
+                      b.textContent?.includes("New task"),
+                  );
+                  openTaskDialogBtn?.click();
+                  await sleep(120);
+                  const taskForm = document.querySelector("#create-task-form");
+                  const freshChannelPill = taskForm?.querySelector(
+                    '[data-testid="create-task-channel-fresh-room"]',
+                  );
+                  if (taskForm && freshChannelPill) {
+                    freshChannelPill.click();
+                    await sleep(100);
+                    const pillPressed = freshChannelPill.getAttribute("aria-pressed") === "true";
+                    const titleInput = taskForm.querySelector("input");
+                    const inputSetter = Object.getOwnPropertyDescriptor(
+                      HTMLInputElement.prototype,
+                      "value",
+                    )?.set;
+                    if (titleInput && inputSetter) {
+                      inputSetter.call(titleInput, "Cross Channel Smoke Task");
+                      titleInput.dispatchEvent(new Event("input", { bubbles: true }));
+                      await sleep(80);
+                      taskForm.requestSubmit();
+                      await sleep(140);
+                      const pickedTask = (await window.raftLocal.listTasks(room.id)).find(
+                        (t) => t.title === "Cross Channel Smoke Task",
+                      );
+                      createTaskChannelSelectOk =
+                        pillPressed && Boolean(pickedTask && pickedTask.channelId === room.id);
+                      if (pickedTask) {
+                        await window.raftLocal.deleteTask(pickedTask.id);
+                      }
+                    }
+                  }
+                  const chatRail = document.querySelector('[data-testid="rail-chat"]');
+                  chatRail?.click();
+                  await sleep(80);
+                }
 
                 // Switch to #fresh-room (where @testbot is NOT a member) and confirm @te does NOT suggest @testbot
                 const roomSidebarItems = Array.from(
@@ -362,6 +410,7 @@ export function createMainWindow(store?: WorkspaceStore): BrowserWindow {
                   headerAligned &&
                   threadSingleScroller &&
                   taskThreadUnifiedOk &&
+                  createTaskChannelSelectOk &&
                   composerToolbarFits &&
                   threadPanelWidth > 250 &&
                   profilePanelWidth > 250 &&
@@ -386,6 +435,7 @@ export function createMainWindow(store?: WorkspaceStore): BrowserWindow {
                 headerCenterDelta,
                 threadSingleScroller,
                 taskThreadUnifiedOk,
+                createTaskChannelSelectOk,
                 composerToolbarFits,
                 threadPanelWidth,
                 profilePanelWidth,

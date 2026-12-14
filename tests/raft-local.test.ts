@@ -21,14 +21,18 @@ import {
   generatePixelAvatarSvg,
   getPixelAvatarDataUri,
 } from "../src/shared/pixel-avatar";
+import React from "react";
+import { createRoot } from "react-dom/client";
 import {
   DEFAULT_AGENT_CWD_TEMPLATE,
   resolveAgentSessionScopeKey,
   type AgentProfile,
+  type ChannelInfo,
   type ChatMessage,
   type RuntimeAvailability,
   type RuntimeModelCatalog,
 } from "../src/shared/models";
+import { useCreateTaskFormState } from "../src/renderer/src/components/create-task-state";
 
 const execFileAsync = promisify(execFile);
 const CLI_PATH = resolve("out/cli/lraft");
@@ -2251,5 +2255,205 @@ describe("RaftLocal core storage, wake router, and CLI bridge", () => {
     });
     const cancelledRes = await cancelPromise;
     expect(cancelledRes.status).toBe("cancelled");
+  });
+
+  it("preserves CreateTaskDialog channel selection across clicks, background updates, DMs, and channel deletions", async () => {
+    const prevActEnv = (globalThis as Record<string, unknown>)["IS_REACT_ACT_ENVIRONMENT"];
+    const prevWindow = (globalThis as Record<string, unknown>)["window"];
+    (globalThis as Record<string, unknown>)["IS_REACT_ACT_ENVIRONMENT"] = true;
+    if (prevWindow === undefined) {
+      (globalThis as Record<string, unknown>)["window"] = globalThis;
+    }
+
+    const doc = {
+      defaultView: { HTMLIFrameElement: class {} },
+      activeElement: null,
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    const container = {
+      nodeType: 1,
+      nodeName: "DIV",
+      tagName: "DIV",
+      namespaceURI: "http://www.w3.org/1999/xhtml",
+      ownerDocument: doc,
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    const root = createRoot(container as unknown as Element);
+
+    cleanups.push(async () => {
+      await React.act(async () => {
+        root.unmount();
+      });
+      (globalThis as Record<string, unknown>)["IS_REACT_ACT_ENVIRONMENT"] = prevActEnv;
+      if (prevWindow === undefined) {
+        delete (globalThis as Record<string, unknown>)["window"];
+      }
+    });
+
+    const mkChannel = (
+      id: string,
+      slug: string,
+      kind: "channel" | "dm",
+      memberIds: string[],
+    ): ChannelInfo => ({
+      id,
+      kind,
+      slug,
+      name: slug,
+      description: "",
+      dmAgentId: kind === "dm" ? (memberIds.find((m) => m !== "me") ?? null) : null,
+      announcementArtifactId: null,
+      consecutiveAgentTurns: 0,
+      unreadCount: 0,
+      mentionCount: 0,
+      lastMessagePreview: null,
+      lastMessageAt: null,
+      memberIds,
+      archivedAt: null,
+      createdAt: 1,
+    });
+
+    const mkAgent = (id: string, handle: string): AgentProfile => ({
+      id,
+      handle,
+      name: handle,
+      avatarSeed: handle,
+      description: "",
+      runtimeId: "claude",
+      modelId: null,
+      effort: null,
+      serviceTier: null,
+      sessionIsolation: "channel",
+      cwd: DEFAULT_AGENT_CWD_TEMPLATE,
+      systemPrompt: "",
+      nativeSessionId: null,
+      status: "idle",
+      statusDetail: null,
+      archivedAt: null,
+      createdAt: 1,
+    });
+
+    const agGeneral = mkAgent("ag_gen", "genbot");
+    const agDesign = mkAgent("ag_des", "designer");
+    const agents = [agGeneral, agDesign];
+
+    const baseChannels: ChannelInfo[] = [
+      mkChannel("ch_general", "general", "channel", ["me", agGeneral.id]),
+      mkChannel("ch_design", "design", "channel", ["me", agDesign.id]),
+      mkChannel("ch_ephemeral", "ephemeral", "channel", ["me"]),
+      mkChannel("dm_designer", "@designer", "dm", ["me", agDesign.id]),
+    ];
+
+    let latest!: ReturnType<typeof useCreateTaskFormState>;
+    function HookHost(props: Parameters<typeof useCreateTaskFormState>[0]) {
+      latest = useCreateTaskFormState(props);
+      return null;
+    }
+
+    // 1. Mount closed, then open while activeChannelId is #general
+    await React.act(async () => {
+      root.render(
+        React.createElement(HookHost, {
+          open: false,
+          activeChannelId: "ch_general",
+          channels: baseChannels,
+          agents,
+        }),
+      );
+    });
+    await React.act(async () => {
+      root.render(
+        React.createElement(HookHost, {
+          open: true,
+          activeChannelId: "ch_general",
+          channels: baseChannels,
+          agents,
+        }),
+      );
+    });
+    expect(latest.effectiveChannelId).toBe("ch_general");
+    expect(latest.channelAgents.map((a) => a.handle)).toEqual(["genbot"]);
+
+    // Assign @genbot in #general, then click #design channel pill
+    await React.act(async () => {
+      latest.toggleCreateAssignee(agGeneral.id);
+    });
+    expect(latest.assigneeIds).toEqual([agGeneral.id]);
+
+    await React.act(async () => {
+      latest.setChannelId("ch_design");
+    });
+    // Must stay on #design (not clobbered back to activeChannelId #general) and prune non-member assignees
+    expect(latest.effectiveChannelId).toBe("ch_design");
+    expect(latest.selectedChannel?.slug).toBe("design");
+    expect(latest.channelAgents.map((a) => a.handle)).toEqual(["designer"]);
+    expect(latest.assigneeIds).toEqual([]);
+
+    // 2. Background channel snapshot refresh while dialog remains open must not reset user's selected channel
+    const refreshedChannels = baseChannels.map((c) => ({ ...c, unreadCount: c.unreadCount + 1 }));
+    await React.act(async () => {
+      root.render(
+        React.createElement(HookHost, {
+          open: true,
+          activeChannelId: "ch_general",
+          channels: refreshedChannels,
+          agents,
+        }),
+      );
+    });
+    expect(latest.effectiveChannelId).toBe("ch_design");
+
+    // 3. Select #ephemeral, close dialog, delete #ephemeral while activeChannelId is a DM, and reopen
+    await React.act(async () => {
+      latest.setChannelId("ch_ephemeral");
+    });
+    expect(latest.effectiveChannelId).toBe("ch_ephemeral");
+
+    await React.act(async () => {
+      root.render(
+        React.createElement(HookHost, {
+          open: false,
+          activeChannelId: "dm_designer",
+          channels: refreshedChannels.filter((c) => c.id !== "ch_ephemeral"),
+          agents,
+        }),
+      );
+    });
+    await React.act(async () => {
+      root.render(
+        React.createElement(HookHost, {
+          open: true,
+          activeChannelId: "dm_designer",
+          channels: refreshedChannels.filter((c) => c.id !== "ch_ephemeral"),
+          agents,
+        }),
+      );
+    });
+    // Must fall back cleanly to first public channel (#general), never leaving stale deleted ID or DM ID
+    expect(latest.effectiveChannelId).toBe("ch_general");
+    expect(latest.selectedChannel?.id).toBe("ch_general");
+
+    // 4. Select #design while open, then delete #design while dialog stays open -> falls back cleanly
+    await React.act(async () => {
+      latest.setChannelId("ch_design");
+    });
+    expect(latest.effectiveChannelId).toBe("ch_design");
+
+    await React.act(async () => {
+      root.render(
+        React.createElement(HookHost, {
+          open: true,
+          activeChannelId: "dm_designer",
+          channels: refreshedChannels.filter(
+            (c) => c.id !== "ch_ephemeral" && c.id !== "ch_design",
+          ),
+          agents,
+        }),
+      );
+    });
+    expect(latest.effectiveChannelId).toBe("ch_general");
+    expect(latest.selectedChannel?.id).toBe("ch_general");
   });
 });
