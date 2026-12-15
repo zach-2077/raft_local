@@ -144,6 +144,10 @@ async function bootstrap(): Promise<void> {
         broadcastPushEvent({ type: "artifact_updated", artifact });
         void broadcastSnapshotFn?.();
       },
+      onArtifactDeleted: (artifactId) => {
+        broadcastPushEvent({ type: "artifact_deleted", artifactId });
+        void broadcastSnapshotFn?.();
+      },
       onSnapshotChanged: () => {
         void broadcastSnapshotFn?.();
       },

@@ -136,6 +136,7 @@ export type WorkspacePushEvent =
   | { type: "live_streams_updated"; liveStreams: LiveAgentStream[] }
   | { type: "task_updated"; task: TaskItem }
   | { type: "artifact_updated"; artifact: ArtifactItem }
+  | { type: "artifact_deleted"; artifactId: string }
   | { type: "procs_updated"; procs: ManagedProcInfo[] }
   | { type: "runtime_login_progress"; progress: RuntimeLoginProgressEvent }
   | {

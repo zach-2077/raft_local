@@ -18,6 +18,7 @@ export interface LoopbackBridgeCallbacks {
   onMessageUpdated?(message: ChatMessage): void;
   onTaskUpdated(task: TaskItem): void;
   onArtifactUpdated(artifact: ArtifactItem): void;
+  onArtifactDeleted?(artifactId: string): void;
   onSnapshotChanged?(): void;
   onAgentNotification?(payload: {
     title: string;
@@ -461,6 +462,28 @@ export class LoopbackBridge {
           });
         }
         this.#send(res, 200, { ok: true, artifact: detail, message: msg });
+        return;
+      }
+
+      if (req.method === "GET" && pathname === "/api/artifact/list") {
+        const channelParam = parsedUrl.searchParams.get("channel");
+        const channelId = channelParam ? this.#store.resolveTarget(channelParam).channel.id : null;
+        const artifacts = this.#store.listArtifacts(channelId);
+        this.#send(res, 200, { ok: true, artifacts });
+        return;
+      }
+
+      if (req.method === "POST" && pathname === "/api/artifact/delete") {
+        const body = await this.#readJson(req);
+        const id = String(body["id"] ?? "").trim();
+        const deleted = id ? this.#store.deleteArtifact(id) : null;
+        if (!deleted) {
+          this.#send(res, 404, { ok: false, error: `Artifact not found: ${id}` });
+          return;
+        }
+        this.#callbacks.onArtifactDeleted?.(deleted.id);
+        this.#callbacks.onSnapshotChanged?.();
+        this.#send(res, 200, { ok: true, deletedId: deleted.id, title: deleted.title });
         return;
       }
 

@@ -1683,9 +1683,9 @@ export class WorkspaceStore {
     return this.getArtifact(art.id)!;
   }
 
-  deleteArtifact(artifactId: string): void {
+  deleteArtifact(artifactId: string): ArtifactItem | null {
     const existing = this.getArtifact(artifactId);
-    if (!existing) return;
+    if (!existing) return null;
     this.#tx(() => {
       this.#db
         .prepare(
@@ -1695,6 +1695,7 @@ export class WorkspaceStore {
       this.#db.prepare("DELETE FROM artifacts WHERE id = ?").run(existing.id);
     });
     rmSync(join(this.#artifactsDir, existing.id), { recursive: true, force: true });
+    return existing;
   }
 
   listArtifacts(channelId?: string | null): ArtifactItem[] {
@@ -1769,6 +1770,11 @@ export class WorkspaceStore {
   getActivityFeed(): ActivityFeedEntry[] {
     const entries: ActivityFeedEntry[] = [];
     const channels = new Map(this.listChannels().map((c) => [c.id, c]));
+    const existingArtifactIds = new Set(
+      (
+        this.#db.prepare("SELECT id FROM artifacts").all() as Array<{ id: string }>
+      ).map((row) => String(row.id)),
+    );
 
     const msgRows = this.#db
       .prepare(
@@ -1801,7 +1807,7 @@ export class WorkspaceStore {
         title = `#${ch.slug} · Agent 连续讨论已暂停`;
       } else if (card?.kind === "artifact_published") {
         kind = "artifact_update";
-        artifactId = card.artifactId;
+        artifactId = existingArtifactIds.has(card.artifactId) ? card.artifactId : null;
         title = `${card.title} (v${String(card.version)})`;
       } else if (mentions.includes("me")) {
         kind = "mention";

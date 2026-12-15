@@ -629,7 +629,7 @@ export class WakeRouter {
       `  RAFTMSG`,
       `- Read more context: ${cliCmd} message read --target "${baseTarget}" --limit 30`,
       `- Manage tasks: ${cliCmd} task list --channel "#${params.channelSlug}" | ${cliCmd} task create --target "#${params.channelSlug}" --title "..." | ${cliCmd} task update --ref "#${params.channelSlug}:#1" --status backlog|todo|in_progress|in_review|done|closed`,
-      `- Publish HTML/Markdown artifact: ${cliCmd} artifact publish --target "#${params.channelSlug}" --title "..." --file <path>`,
+      `- Manage artifacts: ${cliCmd} artifact list --channel "#${params.channelSlug}" | ${cliCmd} artifact publish --target "#${params.channelSlug}" --title "..." --file <path> | ${cliCmd} artifact delete --id <artifactId>`,
       `- Manage background dev servers: ${cliCmd} proc start --name dev -- <cmd> | ${cliCmd} proc list | ${cliCmd} proc stop --name dev`,
     );
 

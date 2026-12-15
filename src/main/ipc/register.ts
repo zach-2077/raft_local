@@ -682,7 +682,10 @@ export function registerIpcHandlers(deps: {
   });
 
   ipcMain.handle("raftlocal:deleteArtifact", async (_ev, artifactId: string) => {
-    deps.store.deleteArtifact(artifactId);
+    const deleted = deps.store.deleteArtifact(artifactId);
+    if (deleted) {
+      broadcastPushEvent({ type: "artifact_deleted", artifactId: deleted.id });
+    }
     await broadcastSnapshot();
   });
 

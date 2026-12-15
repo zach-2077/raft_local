@@ -165,7 +165,9 @@ Usage:
   lraft task create --target "#general" --title "..." [--description "..."] [--message-id <id>] [--assignee @peer]...
   lraft task update --ref "#general:#1" [--status backlog|todo|in_progress|in_review|done|closed] [--assignee @peer|none]...
   lraft task reply --ref "#general:#1" [--body "..."]   (or pipe stdin)
+  lraft artifact list [--channel "#general"]
   lraft artifact publish --target "#general" --title "..." --file <path> [--id <artifactId>] [--note "..."]
+  lraft artifact delete --id <artifactId>
   lraft artifact comments --id <artifactId>
   lraft proc start --name <jobName> -- <command...>
   lraft proc list
@@ -393,6 +395,23 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (group === "artifact" && sub === "list") {
+    const channel = typeof flags["channel"] === "string" ? flags["channel"] : "";
+    const qs = channel ? `?channel=${encodeURIComponent(channel)}` : "";
+    const data = await callApi(conn, "GET", `/api/artifact/list${qs}`);
+    const artifacts = (data["artifacts"] as Array<Record<string, unknown>>) ?? [];
+    if (artifacts.length === 0) {
+      process.stdout.write("No artifacts.\n");
+      return;
+    }
+    for (const art of artifacts) {
+      process.stdout.write(
+        `${String(art["id"])} [v${String(art["currentVersion"])} ${String(art["kind"])}] #${String(art["channelSlug"])} ${String(art["title"])}\n`,
+      );
+    }
+    return;
+  }
+
   if (group === "artifact" && sub === "publish") {
     const target = typeof flags["target"] === "string" ? flags["target"] : "#general";
     const title = typeof flags["title"] === "string" ? flags["title"] : "Artifact";
@@ -419,6 +438,13 @@ async function main(): Promise<void> {
     process.stdout.write(
       `Published artifact ${String(art["id"])} v${String(art["currentVersion"])} (${String(art["title"])})\n`,
     );
+    return;
+  }
+
+  if (group === "artifact" && sub === "delete") {
+    const id = typeof flags["id"] === "string" ? flags["id"] : (extraPos[0] ?? "");
+    const data = await callApi(conn, "POST", "/api/artifact/delete", { id });
+    process.stdout.write(`Deleted artifact ${String(data["deletedId"])}\n`);
     return;
   }
 
