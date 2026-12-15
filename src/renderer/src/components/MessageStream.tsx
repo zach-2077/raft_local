@@ -122,6 +122,8 @@ export function MessageStream({
   const [editingBody, setEditingBody] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
   const userName = useWorkspaceStore((s) => s.preferences.userName);
+  const artifacts = useWorkspaceStore((s) => s.artifacts);
+  const setDeletingArtifactId = useWorkspaceStore((s) => s.setDeletingArtifactId);
   const runtimes = useWorkspaceStore((s) => s.runtimes);
   const setDestination = useWorkspaceStore((s) => s.setDestination);
   const { resolvedMode } = useTheme();
@@ -434,42 +436,62 @@ export function MessageStream({
                   </MessageItemEmbedded>
                 ) : null}
 
-                {msg.actionCard?.kind === "artifact_published" ? (
-                  <MessageItemEmbedded className="mt-2 max-w-md">
-                    <MessageActionCard>
-                      <MessageActionCardContent>
-                        <MessageActionCardHeader>
-                          <MessageActionCardHeaderTitle>
-                            <FileCode2 className="mr-1.5 inline size-4" />
-                            {msg.actionCard.title}{" "}
-                            <Badge variant="accent" appearance="soft">
-                              v{msg.actionCard.version}
-                            </Badge>
-                          </MessageActionCardHeaderTitle>
-                          <MessageActionCardHeaderDescription>
-                            {helperText(
-                              `${msg.actionCard.artifactKind.toUpperCase()} ${t("产物", "artifact")}${msg.actionCard.note ? ` · ${msg.actionCard.note}` : ""}`,
-                              { why: "audience", about: "artifact revision" },
-                            )}
-                          </MessageActionCardHeaderDescription>
-                        </MessageActionCardHeader>
-                        <MessageActionCardActions>
-                          <Button
-                            variant="default"
-                            size="sm"
-                            onClick={() => {
-                              if (msg.actionCard?.kind === "artifact_published") {
-                                onOpenArtifact?.(msg.actionCard.artifactId);
-                              }
-                            }}
-                          >
-                            {t("在侧栏打开预览", "Open preview in panel")}
-                          </Button>
-                        </MessageActionCardActions>
-                      </MessageActionCardContent>
-                    </MessageActionCard>
-                  </MessageItemEmbedded>
-                ) : null}
+                {msg.actionCard?.kind === "artifact_published"
+                  ? (() => {
+                      const card = msg.actionCard;
+                      const artifactExists = artifacts.some(
+                        (a) => a.id === card.artifactId,
+                      );
+                      return (
+                        <MessageItemEmbedded className="mt-2 max-w-md">
+                          <MessageActionCard>
+                            <MessageActionCardContent>
+                              <MessageActionCardHeader>
+                                <MessageActionCardHeaderTitle>
+                                  <FileCode2 className="mr-1.5 inline size-4" />
+                                  {card.title}{" "}
+                                  <Badge variant="accent" appearance="soft">
+                                    v{card.version}
+                                  </Badge>
+                                </MessageActionCardHeaderTitle>
+                                <MessageActionCardHeaderDescription>
+                                  {helperText(
+                                    `${card.artifactKind.toUpperCase()} ${t("产物", "artifact")}${card.note ? ` · ${card.note}` : ""}`,
+                                    { why: "audience", about: "artifact revision" },
+                                  )}
+                                </MessageActionCardHeaderDescription>
+                              </MessageActionCardHeader>
+                              {artifactExists ? (
+                                <MessageActionCardActions>
+                                  <Button
+                                    variant="default"
+                                    size="sm"
+                                    onClick={() => onOpenArtifact?.(card.artifactId)}
+                                  >
+                                    {t("在侧栏打开预览", "Open preview in panel")}
+                                  </Button>
+                                  <Button
+                                    variant="danger-outline"
+                                    size="sm"
+                                    onClick={() => setDeletingArtifactId(card.artifactId)}
+                                  >
+                                    <Trash2 className="mr-1 size-3.5" />
+                                    {t("删除产物", "Delete artifact")}
+                                  </Button>
+                                </MessageActionCardActions>
+                              ) : (
+                                <div className="px-3 pb-2">
+                                  <Badge variant="default" appearance="soft">
+                                    {t("该产物已删除", "Artifact deleted")}
+                                  </Badge>
+                                </div>
+                              )}
+                            </MessageActionCardContent>
+                          </MessageActionCard>
+                        </MessageItemEmbedded>
+                      );
+                    })()
+                  : null}
 
                 {hasThreadSummary || msg.linkedTasks.length > 0 ? (
                   <MessageItemFooter className="mt-1.5 flex flex-col items-start gap-2">

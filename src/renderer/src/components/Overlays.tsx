@@ -1296,6 +1296,82 @@ export function CreateArtifactDialog() {
   );
 }
 
+export function DeleteArtifactDialog() {
+  const deletingArtifactId = useWorkspaceStore((s) => s.deletingArtifactId);
+  const setDeletingArtifactId = useWorkspaceStore((s) => s.setDeletingArtifactId);
+  const artifacts = useWorkspaceStore((s) => s.artifacts);
+  const rightColumn = useWorkspaceStore((s) => s.rightColumn);
+  const setRightColumn = useWorkspaceStore((s) => s.setRightColumn);
+  const [deleting, setDeleting] = useState(false);
+  const { t } = useI18n();
+
+  const artifact = artifacts.find((a) => a.id === deletingArtifactId) ?? null;
+  const open = Boolean(artifact);
+
+  const handleDelete = async () => {
+    if (!artifact || deleting) return;
+    setDeleting(true);
+    try {
+      await window.raftLocal.deleteArtifact(artifact.id);
+      if (rightColumn?.kind === "artifact" && rightColumn.artifactId === artifact.id) {
+        setRightColumn(null);
+      }
+      (document.activeElement as HTMLElement | null)?.blur?.();
+      setDeletingArtifactId(null);
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  return (
+    <AlertDialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen && !deleting) {
+          (document.activeElement as HTMLElement | null)?.blur?.();
+          setDeletingArtifactId(null);
+        }
+      }}
+    >
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>
+            {t(
+              `确认删除产物「${artifact?.title ?? ""}」？`,
+              `Delete artifact "${artifact?.title ?? ""}"?`,
+            )}
+          </AlertDialogTitle>
+        </AlertDialogHeader>
+        <AlertDialogBody>
+          <AlertDialogDescription>
+            {helperText(
+              t(
+                `删除后将永久移除该产物的全部 ${String(artifact?.currentVersion ?? 1)} 个本地版本文件与批注记录；频道内的历史发布消息仍会保留，操作不可恢复。`,
+                `Permanently removes all ${String(artifact?.currentVersion ?? 1)} local revision file(s) and feedback comments for this artifact. Historical publish messages in the channel remain intact. This action cannot be undone.`,
+              ),
+              { why: "consequence", about: "artifact" },
+            )}
+          </AlertDialogDescription>
+        </AlertDialogBody>
+        <AlertDialogFooter>
+          <AlertDialogCancel variant="outline" size="md">
+            {t("取消", "Cancel")}
+          </AlertDialogCancel>
+          <AlertDialogAction
+            variant="danger"
+            size="md"
+            loading={deleting}
+            loadingLabel={t("正在删除产物", "Deleting artifact")}
+            onClick={() => void handleDelete()}
+          >
+            {t("确认删除", "Delete")}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
 export function CreateTaskDialog() {
   const open = useWorkspaceStore((s) => s.createTaskOpen);
   const setOpen = useWorkspaceStore((s) => s.setCreateTaskOpen);

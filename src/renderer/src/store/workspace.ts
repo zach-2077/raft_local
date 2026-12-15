@@ -65,6 +65,7 @@ interface WorkspaceState {
   inviteChannelAgentsId: string | null;
   createTaskOpen: boolean;
   createArtifactOpen: boolean;
+  deletingArtifactId: string | null;
   composerAsTask: boolean;
 
   init(): Promise<() => void>;
@@ -89,6 +90,7 @@ interface WorkspaceState {
   setInviteChannelAgentsId(channelId: string | null): void;
   setCreateTaskOpen(open: boolean): void;
   setCreateArtifactOpen(open: boolean): void;
+  setDeletingArtifactId(artifactId: string | null): void;
   setComposerAsTask(val: boolean): void;
 }
 
@@ -136,6 +138,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   inviteChannelAgentsId: null,
   createTaskOpen: false,
   createArtifactOpen: false,
+  deletingArtifactId: null,
   composerAsTask: false,
 
   async init() {
@@ -179,6 +182,15 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         const currEditCh = get().editingChannelId;
         const currDelCh = get().deletingChannelId;
         const currInviteCh = get().inviteChannelAgentsId;
+        const currDelArtifact = get().deletingArtifactId;
+        const validArtifactIds = new Set(s.artifacts.map((a) => a.id));
+        const prevArtifactDetails = get().artifactDetails;
+        const nextArtifactDetails: Record<string, ArtifactDetail> = {};
+        for (const [id, detail] of Object.entries(prevArtifactDetails)) {
+          if (validArtifactIds.has(id)) {
+            nextArtifactDetails[id] = detail;
+          }
+        }
         const nextActiveChannelId = stillExists ? currActive : (s.channels[0]?.id ?? null);
         set({
           dataDir: s.dataDir,
@@ -187,6 +199,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
           channels: s.channels,
           tasks: s.tasks,
           artifacts: s.artifacts,
+          artifactDetails: nextArtifactDetails,
           runtimes: s.runtimes,
           workingByChannel: s.workingByChannel,
           liveStreams: s.liveStreams,
@@ -206,6 +219,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
           inviteChannelAgentsId:
             currInviteCh && s.channels.some((c) => c.id === currInviteCh)
               ? currInviteCh
+              : null,
+          deletingArtifactId:
+            currDelArtifact && validArtifactIds.has(currDelArtifact)
+              ? currDelArtifact
               : null,
         });
         if (nextActiveChannelId && nextActiveChannelId !== currActive) {
@@ -310,10 +327,32 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
             : [ev.artifact, ...state.artifacts];
           return { artifacts: nextArts };
         });
-        void window.raftLocal.getArtifact(ev.artifact.id).then((detail) => {
-          set((state) => ({
-            artifactDetails: { ...state.artifactDetails, [detail.id]: detail },
-          }));
+        void window.raftLocal
+          .getArtifact(ev.artifact.id)
+          .then((detail) => {
+            set((state) => ({
+              artifactDetails: { ...state.artifactDetails, [detail.id]: detail },
+            }));
+          })
+          .catch(() => {
+            // Artifact may have been deleted concurrently.
+          });
+      } else if (ev.type === "artifact_deleted") {
+        set((state) => {
+          const nextDetails = { ...state.artifactDetails };
+          delete nextDetails[ev.artifactId];
+          const closingRight =
+            state.rightColumn?.kind === "artifact" &&
+            state.rightColumn.artifactId === ev.artifactId;
+          return {
+            artifacts: state.artifacts.filter((a) => a.id !== ev.artifactId),
+            artifactDetails: nextDetails,
+            deletingArtifactId:
+              state.deletingArtifactId === ev.artifactId ? null : state.deletingArtifactId,
+            ...(closingRight
+              ? { rightColumn: null, rightColumnExpanded: false }
+              : {}),
+          };
         });
       } else if (ev.type === "procs_updated") {
         set({ procs: ev.procs });
@@ -387,10 +426,26 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
   async openArtifact(artifactId) {
     set({ rightColumn: { kind: "artifact", artifactId } });
-    const detail = await window.raftLocal.getArtifact(artifactId);
-    set((state) => ({
-      artifactDetails: { ...state.artifactDetails, [artifactId]: detail },
-    }));
+    try {
+      const detail = await window.raftLocal.getArtifact(artifactId);
+      set((state) => ({
+        artifactDetails: { ...state.artifactDetails, [artifactId]: detail },
+      }));
+    } catch {
+      set((state) => {
+        const nextDetails = { ...state.artifactDetails };
+        delete nextDetails[artifactId];
+        const closingRight =
+          state.rightColumn?.kind === "artifact" &&
+          state.rightColumn.artifactId === artifactId;
+        return {
+          artifactDetails: nextDetails,
+          ...(closingRight
+            ? { rightColumn: null, rightColumnExpanded: false }
+            : {}),
+        };
+      });
+    }
   },
 
   async openAgentProfile(agentId) {
@@ -442,6 +497,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   },
   setCreateArtifactOpen(open) {
     set({ createArtifactOpen: open });
+  },
+  setDeletingArtifactId(artifactId) {
+    set({ deletingArtifactId: artifactId });
   },
   setComposerAsTask(val) {
     set({ composerAsTask: val });

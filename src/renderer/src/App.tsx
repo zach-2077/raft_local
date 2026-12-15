@@ -30,6 +30,7 @@ import {
   CreateChannelDialog,
   CreateTaskDialog,
   DeleteAgentDialog,
+  DeleteArtifactDialog,
   DeleteChannelDialog,
   EditAgentDialog,
   EditChannelDialog,
@@ -313,6 +314,7 @@ export function App() {
       <ChannelMembersDialog />
       <CreateTaskDialog />
       <CreateArtifactDialog />
+      <DeleteArtifactDialog />
       <SearchDialog />
     </PortholeProvider>
   );

@@ -166,6 +166,7 @@ function renderActivityKindIcon(kind: ActivityFeedEntry["kind"]) {
 export function ActivityDestination() {
   const activityFeed = useWorkspaceStore((s) => s.activityFeed);
   const agents = useWorkspaceStore((s) => s.agents);
+  const artifacts = useWorkspaceStore((s) => s.artifacts);
   const userName = useWorkspaceStore((s) => s.preferences.userName);
   const refreshActivity = useWorkspaceStore((s) => s.refreshActivity);
   const selectChannel = useWorkspaceStore((s) => s.selectChannel);
@@ -257,7 +258,10 @@ export function ActivityDestination() {
                 <InboxItemTrigger
                   onClick={() => {
                     void selectChannel(entry.channelId).then(() => {
-                      if (entry.artifactId) {
+                      if (
+                        entry.artifactId &&
+                        artifacts.some((a) => a.id === entry.artifactId)
+                      ) {
                         void openArtifact(entry.artifactId);
                       } else if (entry.threadRootId) {
                         void openThread(entry.threadRootId);
@@ -667,6 +671,7 @@ export function ArtifactsDestination() {
   const agents = useWorkspaceStore((s) => s.agents);
   const selectChannel = useWorkspaceStore((s) => s.selectChannel);
   const openArtifact = useWorkspaceStore((s) => s.openArtifact);
+  const setDeletingArtifactId = useWorkspaceStore((s) => s.setDeletingArtifactId);
   const { t } = useI18n();
 
   return (
@@ -711,6 +716,7 @@ export function ArtifactsDestination() {
               return (
                 <Card
                   key={art.id}
+                  data-testid={`artifact-card-${art.id}`}
                   className="cursor-pointer transition-colors hover:bg-fill-subtle"
                   onClick={() => {
                     void selectChannel(art.channelId).then(() => {
@@ -720,24 +726,53 @@ export function ArtifactsDestination() {
                 >
                   <CardHeader>
                     <CardTitle className="flex items-center justify-between gap-2">
-                      <span className="truncate">{art.title}</span>
-                      <Badge variant="accent" appearance="soft">
+                      <span className="min-w-0 truncate">{art.title}</span>
+                      <Badge variant="accent" appearance="soft" className="shrink-0">
                         v{art.currentVersion}
                       </Badge>
                     </CardTitle>
                   </CardHeader>
-                  <CardContent className="flex items-center justify-between pt-1">
-                    <div className="flex items-center gap-1.5">
-                      <Badge variant="default" appearance="outline">
-                        {art.kind.toUpperCase()}
-                      </Badge>
-                      <TextMono size="meta" variant="note">
-                        #{art.channelSlug} · {author}
+                  <CardContent className="space-y-3 pt-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <Badge variant="default" appearance="outline" className="shrink-0">
+                          {art.kind.toUpperCase()}
+                        </Badge>
+                        <TextMono size="meta" variant="note" className="truncate">
+                          #{art.channelSlug} · {author}
+                        </TextMono>
+                      </div>
+                      <TextMono size="meta" variant="note" className="shrink-0">
+                        {new Date(art.updatedAt).toLocaleDateString()}
                       </TextMono>
                     </div>
-                    <TextMono size="meta" variant="note">
-                      {new Date(art.updatedAt).toLocaleDateString()}
-                    </TextMono>
+                    <div className="flex items-center justify-end gap-2">
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void selectChannel(art.channelId).then(() => {
+                            void openArtifact(art.id);
+                          });
+                        }}
+                      >
+                        {t("打开预览", "Open preview")}
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant="danger-outline"
+                        data-testid={`delete-artifact-${art.id}`}
+                        aria-label={t(`删除产物 ${art.title}`, `Delete artifact ${art.title}`)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setDeletingArtifactId(art.id);
+                        }}
+                      >
+                        <Trash2 className="mr-1 size-3.5" />
+                        {t("删除", "Delete")}
+                      </Button>
+                    </div>
                   </CardContent>
                 </Card>
               );

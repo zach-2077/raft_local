@@ -711,6 +711,7 @@ function ArtifactColumn({ artifactId }: { artifactId: string }) {
   const setRightColumn = useWorkspaceStore((s) => s.setRightColumn);
   const openArtifact = useWorkspaceStore((s) => s.openArtifact);
   const openAgentProfile = useWorkspaceStore((s) => s.openAgentProfile);
+  const setDeletingArtifactId = useWorkspaceStore((s) => s.setDeletingArtifactId);
   const { resolvedMode } = useTheme();
   const { t } = useI18n();
 
@@ -742,6 +743,15 @@ function ArtifactColumn({ artifactId }: { artifactId: string }) {
           <PanelHeaderContent>
             <PanelTitle>{t("正在加载产物…", "Loading artifact…")}</PanelTitle>
           </PanelHeaderContent>
+          <PanelActions className="app-no-drag">
+            <PanelAction
+              aria-label={t("关闭产物", "Close artifact")}
+              title={t("关闭", "Close")}
+              onClick={() => setRightColumn(null)}
+            >
+              <X className="size-4" />
+            </PanelAction>
+          </PanelActions>
         </PanelHeader>
       </Panel>
     );
@@ -779,17 +789,17 @@ function ArtifactColumn({ artifactId }: { artifactId: string }) {
   return (
     <Panel className="flex h-full flex-col border-l border-line-seam">
       <PanelHeader>
-        <PanelHeaderContent>
-          <PanelHeading>
-            <PanelTitle className="flex items-center gap-2">
+        <PanelHeaderContent className="min-w-0">
+          <PanelHeading className="min-w-0">
+            <PanelTitle className="flex min-w-0 items-center gap-2">
               <span className="truncate">{detail.title}</span>
-              <Badge variant="accent" appearance="soft">
+              <Badge variant="accent" appearance="soft" className="shrink-0">
                 v{activeVersion?.version ?? detail.currentVersion}
               </Badge>
             </PanelTitle>
           </PanelHeading>
         </PanelHeaderContent>
-        <PanelActions>
+        <PanelActions className="app-no-drag shrink-0">
           <PanelAction
             aria-label={t("在线编辑新版本", "Edit new revision")}
             title={t("在线编辑并保存新版本", "Edit inline and save new revision")}
@@ -830,11 +840,7 @@ function ArtifactColumn({ artifactId }: { artifactId: string }) {
           <PanelAction
             aria-label={t("删除产物", "Delete artifact")}
             title={t("删除该产物", "Delete this artifact")}
-            onClick={() => {
-              void window.raftLocal.deleteArtifact(detail.id).then(() => {
-                setRightColumn(null);
-              });
-            }}
+            onClick={() => setDeletingArtifactId(detail.id)}
           >
             <Trash2 className="size-4" />
           </PanelAction>
