@@ -523,6 +523,7 @@ describe("RaftLocal core storage, wake router, and CLI bridge", () => {
         onWorkingChanged: () => {},
       },
     });
+    const deletedArtifactIds: string[] = [];
     const bridge = new LoopbackBridge({
       store,
       wakeRouter: router,
@@ -531,6 +532,9 @@ describe("RaftLocal core storage, wake router, and CLI bridge", () => {
         onMessageAdded: () => {},
         onTaskUpdated: () => {},
         onArtifactUpdated: () => {},
+        onArtifactDeleted: (artifactId) => {
+          deletedArtifactIds.push(artifactId);
+        },
       },
     });
     const { url, token } = await bridge.start();
@@ -618,7 +622,7 @@ describe("RaftLocal core storage, wake router, and CLI bridge", () => {
     ]);
     expect(store.getTask("#general:#1")).toBeNull();
 
-    // 4. artifact publish
+    // 4. artifact publish / list / delete
     const htmlFile = join(dir, "demo.html");
     writeFileSync(htmlFile, "<!doctype html><h1>Local Porthole Demo</h1>", "utf8");
     const artPub = await execFileAsync(CLI_PATH, [
@@ -637,6 +641,51 @@ describe("RaftLocal core storage, wake router, and CLI bridge", () => {
     ]);
     expect(artPub.stdout).toContain("v1");
     expect(store.listArtifacts()).toHaveLength(1);
+    const publishedArt = store.listArtifacts()[0]!;
+    expect(
+      store
+        .getActivityFeed()
+        .some((entry) => entry.kind === "artifact_update" && entry.artifactId === publishedArt.id),
+    ).toBe(true);
+
+    const artList = await execFileAsync(CLI_PATH, [
+      "--bridge",
+      bridgeFile,
+      "artifact",
+      "list",
+      "--channel",
+      "#general",
+    ]);
+    expect(artList.stdout).toContain(publishedArt.id);
+    expect(artList.stdout).toContain("Demo Card");
+
+    const artDel = await execFileAsync(CLI_PATH, [
+      "--bridge",
+      bridgeFile,
+      "artifact",
+      "delete",
+      "--id",
+      publishedArt.id,
+    ]);
+    expect(artDel.stdout).toContain(`Deleted artifact ${publishedArt.id}`);
+    expect(store.listArtifacts()).toHaveLength(0);
+    expect(deletedArtifactIds).toEqual([publishedArt.id]);
+    expect(
+      store
+        .getActivityFeed()
+        .some((entry) => entry.artifactId === publishedArt.id),
+    ).toBe(false);
+
+    await expect(
+      execFileAsync(CLI_PATH, [
+        "--bridge",
+        bridgeFile,
+        "artifact",
+        "delete",
+        "--id",
+        publishedArt.id,
+      ]),
+    ).rejects.toThrow();
 
     // 5. proc start / list / stop
     const procStart = await execFileAsync(CLI_PATH, [
@@ -848,7 +897,9 @@ describe("RaftLocal core storage, wake router, and CLI bridge", () => {
     });
     const artFile = art.versions[0]!.filePath;
     expect(existsSync(artFile)).toBe(true);
-    store.deleteArtifact(art.id);
+    const deletedArt = store.deleteArtifact(art.id);
+    expect(deletedArt?.id).toBe(art.id);
+    expect(store.deleteArtifact(art.id)).toBeNull();
     expect(store.getArtifact(art.id)).toBeNull();
     expect(existsSync(artFile)).toBe(false);
 
@@ -1748,6 +1799,7 @@ describe("RaftLocal core storage, wake router, and CLI bridge", () => {
         onWorkingChanged: () => {},
       },
     });
+    const deletedArtifactIds: string[] = [];
     const bridge = new LoopbackBridge({
       store,
       wakeRouter: router,
@@ -1756,6 +1808,9 @@ describe("RaftLocal core storage, wake router, and CLI bridge", () => {
         onMessageAdded: () => {},
         onTaskUpdated: () => {},
         onArtifactUpdated: () => {},
+        onArtifactDeleted: (artifactId) => {
+          deletedArtifactIds.push(artifactId);
+        },
       },
     });
     const { url, token } = await bridge.start();
